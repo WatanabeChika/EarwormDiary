@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -19,13 +20,18 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.example.earwormdiary.data.model.Category
 import com.example.earwormdiary.data.model.HistoryCategoryEdit
 import com.example.earwormdiary.data.model.SongHistory
@@ -39,6 +45,7 @@ private val historyDateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd E", Loca
 
 /** Owned and presented exclusively by AppEntry, never by an individual destination. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Suppress("DEPRECATION")
 @Composable
 fun SongHistorySheet(
     history: SongHistory,
@@ -67,6 +74,19 @@ fun SongHistorySheet(
         containerColor = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth()
     ) {
+        // Material 3 1.3 bases this separate window's bars on the system theme.
+        // Match the artwork theme even when the phone itself uses a light theme.
+        val sheetWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        val navigationColor = MaterialTheme.colorScheme.surface.compositeOver(TodayArtworkStyle.base)
+        SideEffect {
+            sheetWindow?.let { window ->
+                window.navigationBarColor = navigationColor.toArgb()
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = false
+                    isAppearanceLightNavigationBars = false
+                }
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()

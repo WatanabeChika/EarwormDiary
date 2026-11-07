@@ -136,7 +136,7 @@ fun SegmentedCategoryStrip(
                             textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = if (category != null) Color(0xFF202126) else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -148,7 +148,7 @@ fun SegmentedCategoryStrip(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .background(MaterialTheme.colorScheme.surfaceContainer),
         horizontalArrangement = Arrangement.spacedBy(1.dp)
     ) {
         entries.forEachIndexed { index, entry ->
@@ -207,7 +207,7 @@ private fun segmentCropAlignment(songCount: Int, index: Int): BiasAlignment {
     )
 }
 
-private fun segmentNormalizedCenter(songCount: Int, index: Int): Offset {
+internal fun segmentNormalizedCenter(songCount: Int, index: Int): Offset {
     return when (songCount) {
         2 -> {
             if (index == 0) Offset(1f / 3f, 1f / 3f) else Offset(2f / 3f, 2f / 3f)
@@ -380,17 +380,18 @@ private class SongSegmentShape(
         layoutDirection: LayoutDirection,
         density: Density
     ): Outline {
-        val normalizedPolygon = segmentPolygon(songCount, index)
-        val path = Path()
-        normalizedPolygon.forEachIndexed { pointIndex, point ->
-            val mappedPoint = Offset(point.x * size.width, point.y * size.height)
-            if (pointIndex == 0) {
-                path.moveTo(mappedPoint.x, mappedPoint.y)
-            } else {
-                path.lineTo(mappedPoint.x, mappedPoint.y)
-            }
+        return Outline.Generic(recordCoverSegmentPath(size, songCount, index))
+    }
+}
+
+internal fun recordCoverSegmentPath(size: Size, songCount: Int, index: Int): Path = Path().apply {
+    if (songCount == 1) {
+        addRect(androidx.compose.ui.geometry.Rect(Offset.Zero, size))
+    } else {
+        segmentPolygon(songCount, index).forEachIndexed { pointIndex, point ->
+            if (pointIndex == 0) moveTo(point.x * size.width, point.y * size.height)
+            else lineTo(point.x * size.width, point.y * size.height)
         }
-        path.close()
-        return Outline.Generic(path)
+        close()
     }
 }

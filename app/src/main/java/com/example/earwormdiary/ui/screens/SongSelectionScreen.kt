@@ -237,7 +237,7 @@ fun SongSelectionView(
                             Text(
                                 text = "本地结果",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color.Gray,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 4.dp, horizontal = 4.dp)
                             )
                         }
@@ -302,7 +302,7 @@ fun SongSelectionView(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = selectedProvider?.loadingLabel.orEmpty(),
-                                        color = Color.Gray
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -311,7 +311,7 @@ fun SongSelectionView(
                                 Text(
                                     text = "网络结果（${selectedProvider?.label.orEmpty()}）",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = Color.Gray,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(vertical = 4.dp, horizontal = 4.dp)
                                 )
                             }
@@ -321,7 +321,7 @@ fun SongSelectionView(
                                     Text(
                                         text = "没有找到结果",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color.Gray,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
                                     )
                                 }
@@ -367,7 +367,7 @@ fun SongSelectionView(
                                         Text(
                                             text = selectedProvider?.idHint.orEmpty(),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color.Gray,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
                                         )
                                     }
@@ -430,7 +430,7 @@ fun SongListItem(
                     Text(
                         text = song.artist,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.Gray,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

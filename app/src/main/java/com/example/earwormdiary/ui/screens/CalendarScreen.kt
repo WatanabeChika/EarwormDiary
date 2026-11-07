@@ -160,15 +160,15 @@ fun CalendarScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF5F5F5))
             .verticalScroll(scrollState)
     ) {
         Card(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             shape = MaterialTheme.shapes.medium
         ) {
             Column(modifier = Modifier.padding(bottom = 16.dp)) {
@@ -217,14 +217,14 @@ fun CalendarScreen(
                 modifier = Modifier
                     .weight(1f)
                     .padding(end = 8.dp),
-                color = Color.LightGray
+                color = MaterialTheme.colorScheme.outlineVariant
             )
-            Text(text = "当日回响", style = MaterialTheme.typography.labelMedium, color = Color.Gray)
+            Text(text = "当日回响", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             HorizontalDivider(
                 modifier = Modifier
                     .weight(1f)
                     .padding(start = 8.dp),
-                color = Color.LightGray
+                color = MaterialTheme.colorScheme.outlineVariant
             )
         }
 
@@ -328,7 +328,7 @@ fun YearMonthPickerDialog(
                 TextButton(
                     onClick = { isSelectingYear = true },
                     colors = ButtonDefaults.textButtonColors(
-                        contentColor = if (isSelectingYear) MaterialTheme.colorScheme.primary else Color.Gray
+                        contentColor = if (isSelectingYear) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 ) {
                     Text(
@@ -338,12 +338,12 @@ fun YearMonthPickerDialog(
                     )
                 }
 
-                Text("/", style = MaterialTheme.typography.headlineSmall, color = Color.Gray)
+                Text("/", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                 TextButton(
                     onClick = { isSelectingYear = false },
                     colors = ButtonDefaults.textButtonColors(
-                        contentColor = if (!isSelectingYear) MaterialTheme.colorScheme.primary else Color.Gray
+                        contentColor = if (!isSelectingYear) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 ) {
                     Text(
@@ -601,15 +601,15 @@ fun DayCellUpdated(
     onClick: () -> Unit
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
-    val selectionColor = Color(0xFFFF9800)
+    val selectionColor = MaterialTheme.colorScheme.tertiary
 
     val containerColor = when {
         isToday && record == null -> MaterialTheme.colorScheme.secondaryContainer
         isSelected -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surface
+        else -> Color.Transparent
     }
 
-    val borderStroke = remember(isSelected, isToday) {
+    val borderStroke = remember(isSelected, isToday, primaryColor, selectionColor) {
         when {
             isSelected && isToday -> {
                 BorderStroke(
@@ -633,7 +633,7 @@ fun DayCellUpdated(
             .aspectRatio(1f)
             .clip(MaterialTheme.shapes.medium),
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = borderStroke,
         onClick = onClick
     ) {
@@ -650,13 +650,10 @@ fun DayCellUpdated(
                     modifier = Modifier.align(Alignment.Center),
                     style = if (isToday) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
                     fontWeight = if (isToday) FontWeight.Bold else null,
-                    color = if (isToday) MaterialTheme.colorScheme.onSecondaryContainer else Color.Black
+                    color = if (isToday) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
                 )
             }
 
-            if (isSelected && record == null) {
-                Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.18f)))
-            }
         }
     }
 }
@@ -793,18 +790,18 @@ fun DetailArea(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(2.dp, Color.LightGray, MaterialTheme.shapes.medium)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
                     .padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = "这一天还没有记录",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.Gray
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 SelectionContainer {
-                    Text(text = date.toString(), style = MaterialTheme.typography.bodyMedium, color = Color.LightGray)
+                    Text(text = date.toString(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(modifier = Modifier.height(16.dp))
                 Button(onClick = onAddClick) {
@@ -913,7 +910,7 @@ fun DaysOfWeekHeader() {
                 modifier = Modifier.weight(1f),
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.Gray
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

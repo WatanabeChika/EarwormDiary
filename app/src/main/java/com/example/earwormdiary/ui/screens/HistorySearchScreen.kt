@@ -115,7 +115,10 @@ fun HistorySearchScreen(
                 },
                 // AppEntry's content already reserves the system-bar insets.
                 windowInsets = WindowInsets(0, 0, 0, 0),
-                colors = TopAppBarDefaults.topAppBarColors(titleContentColor = MaterialTheme.colorScheme.primary)
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    titleContentColor = MaterialTheme.colorScheme.primary
+                )
             )
             OutlinedTextField(
                 value = query,

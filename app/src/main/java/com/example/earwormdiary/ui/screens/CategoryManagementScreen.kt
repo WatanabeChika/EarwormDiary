@@ -1,8 +1,11 @@
 package com.example.earwormdiary.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
@@ -49,10 +52,12 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -74,6 +79,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -129,6 +135,14 @@ fun CategoryManagementScreen(
     var editingCategory by remember { mutableStateOf<Category?>(null) }
     var inputText by remember { mutableStateOf("") }
     var revealedCategoryId by remember { mutableStateOf<String?>(null) }
+    val statsVisibility = remember { MutableTransitionState(false) }.apply {
+        targetState = selectedCategoryId != null
+    }
+    val statsCoveringList = statsVisibility.currentState || statsVisibility.targetState
+    var presentedCategoryId by remember { mutableStateOf(selectedCategoryId) }
+    SideEffect {
+        if (selectedCategoryId != null) presentedCategoryId = selectedCategoryId
+    }
 
     var isDragging by remember { mutableStateOf(false) }
     var draggedItemIndex by remember { mutableStateOf<Int?>(null) }
@@ -285,6 +299,9 @@ fun CategoryManagementScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                // Retain list state for Back, without painting it through the statistics page.
+                .alpha(if (statsCoveringList) 0f else 1f)
+                .then(if (statsCoveringList) Modifier.clearAndSetSemantics {} else Modifier)
                 .pointerInput(localCategories.size, revealedCategoryId) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -366,7 +383,7 @@ fun CategoryManagementScreen(
                                 CategoryItem(
                                     category = category,
                                     isFixed = isFixed,
-                                    elevation = 2.dp,
+                                    elevation = 0.dp,
                                     onClick = {
                                         if (revealedCategoryId == category.id) {
                                             revealedCategoryId = null
@@ -501,7 +518,7 @@ fun CategoryManagementScreen(
         }
 
         AnimatedVisibility(
-            visible = selectedCategoryId != null,
+            visibleState = statsVisibility,
             enter = slideInHorizontally(
                 initialOffsetX = { fullWidth -> fullWidth },
                 animationSpec = tween(300)
@@ -516,13 +533,11 @@ fun CategoryManagementScreen(
         ) {
             BackHandler { onSelectedCategoryIdChange(null) }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .shadow(16.dp)
-                    .background(MaterialTheme.colorScheme.background)
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
             ) {
-                selectedCategoryId?.let { activeCategoryId ->
+                (selectedCategoryId ?: presentedCategoryId)?.let { activeCategoryId ->
                     CategoryStatsScreen(
                         categoryId = activeCategoryId,
                         categories = categories,
@@ -579,7 +594,7 @@ fun CategoryItem(
     )
 
     Box(modifier = Modifier.fillMaxWidth()) {
-        if (!isFixed) Box(
+        if (!isFixed && (isActionsRevealed || offsetX < 0.dp)) Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .width(actionAreaWidth)
@@ -626,7 +641,9 @@ fun CategoryItem(
                     }
                 },
             elevation = CardDefaults.cardElevation(elevation),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shape = RoundedCornerShape(20.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -640,7 +657,7 @@ fun CategoryItem(
                     tint = if (category.archived) {
                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                     } else {
-                        Color.Gray
+                        MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     modifier = Modifier.size(20.dp)
                 )
@@ -656,7 +673,7 @@ fun CategoryItem(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Label,
                         contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.92f),
+                        tint = Color(0xFF202126),
                         modifier = Modifier.size(14.dp)
                     )
                 }

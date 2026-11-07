@@ -85,6 +85,6 @@ fun UpwardDismissContainer(state: UpwardDismissState, onDismiss: () -> Unit, con
             }
         }
         .offset { IntOffset(0, state.offsetY.roundToInt()) }
-        .background(MaterialTheme.colorScheme.surface)
+        .background(MaterialTheme.colorScheme.background)
     ) { content() }
 }

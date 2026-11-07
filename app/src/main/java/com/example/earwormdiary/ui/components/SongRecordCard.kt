@@ -1,5 +1,7 @@
 package com.example.earwormdiary.ui.components
 
+import androidx.compose.foundation.BorderStroke
+
 import android.annotation.SuppressLint
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,8 +50,9 @@ fun SongRecordCard(
 ) {
     Card(
         modifier = if (onClick != null) modifier.clickable(onClick = onClick) else modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(3.dp)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(0.dp)
     ) {
         BoxWithConstraints(
             modifier = Modifier
@@ -81,7 +84,7 @@ fun SongRecordCard(
                         Text(
                             text = entry.song.title,
                             style = MaterialTheme.typography.titleLarge,
-                            color = Color.Black,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -89,13 +92,13 @@ fun SongRecordCard(
                         Text(
                             text = "歌手: ${entry.song.artist}",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.DarkGray
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = if (highlightDate) "最近出现: $date" else "日期: $date",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (highlightDate) MaterialTheme.colorScheme.primary else Color.Gray,
+                            color = if (highlightDate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = if (highlightDate) androidx.compose.ui.text.font.FontWeight.SemiBold else null
                         )
                     }

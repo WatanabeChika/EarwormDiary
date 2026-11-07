@@ -1,5 +1,7 @@
 package com.example.earwormdiary.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -133,8 +135,9 @@ fun SettingsMenuItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        elevation = CardDefaults.cardElevation(2.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        elevation = CardDefaults.cardElevation(0.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -144,13 +147,13 @@ fun SettingsMenuItem(
             Spacer(modifier = Modifier.size(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = title, style = MaterialTheme.typography.titleMedium)
-                Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Icon(
                 Icons.AutoMirrored.Filled.ArrowForwardIos,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
-                tint = Color.Gray
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -241,7 +244,7 @@ fun LibrarySettingsScreen(
                 item {
                     Text(
                         "还没有添加文件夹",
-                        color = Color.Gray,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(8.dp)
                     )
                 }
@@ -325,8 +328,8 @@ fun FolderItem(uri: Uri, onRemove: () -> Unit) {
     }
 
     Card(
-        elevation = CardDefaults.cardElevation(2.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(0.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = Modifier.padding(vertical = 4.dp)
     ) {
         Row(
@@ -335,7 +338,7 @@ fun FolderItem(uri: Uri, onRemove: () -> Unit) {
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.Folder, contentDescription = null, tint = Color.Gray)
+            Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(modifier = Modifier.size(12.dp))
             Text(
                 text = path,
@@ -344,7 +347,7 @@ fun FolderItem(uri: Uri, onRemove: () -> Unit) {
                 overflow = TextOverflow.Ellipsis
             )
             IconButton(onClick = onRemove) {
-                Icon(Icons.Default.Delete, contentDescription = "删除", tint = Color.Red)
+                Icon(Icons.Default.Delete, contentDescription = "删除", tint = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -651,7 +654,7 @@ fun DataBackupScreen(
                         else -> "当前还没有可导出的记录"
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.Gray
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -887,8 +890,9 @@ private fun ExportSectionCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         shape = RoundedCornerShape(20.dp)
     ) {
         Column(
@@ -896,7 +900,7 @@ private fun ExportSectionCard(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(text = title, style = MaterialTheme.typography.titleMedium)
-            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             content()
         }
     }
@@ -979,7 +983,7 @@ private fun LocalDatePickerDialog(
                         contentColor = if (selectionMode == DateSelectionMode.YEAR) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            Color.Gray
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
                 ) {
@@ -993,14 +997,14 @@ private fun LocalDatePickerDialog(
                         }
                     )
                 }
-                Text("/", style = MaterialTheme.typography.headlineSmall, color = Color.Gray)
+                Text("/", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(
                     onClick = { selectionMode = DateSelectionMode.MONTH },
                     colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
                         contentColor = if (selectionMode == DateSelectionMode.MONTH) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            Color.Gray
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
                 ) {
@@ -1014,14 +1018,14 @@ private fun LocalDatePickerDialog(
                         }
                     )
                 }
-                Text("/", style = MaterialTheme.typography.headlineSmall, color = Color.Gray)
+                Text("/", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(
                     onClick = { selectionMode = DateSelectionMode.DAY },
                     colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
                         contentColor = if (selectionMode == DateSelectionMode.DAY) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            Color.Gray
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
                 ) {
