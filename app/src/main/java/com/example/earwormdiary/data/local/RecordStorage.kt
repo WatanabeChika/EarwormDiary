@@ -9,16 +9,48 @@ import com.example.earwormdiary.data.model.LocalSong
 import com.example.earwormdiary.data.model.RecordEntry
 import com.example.earwormdiary.data.model.RemoteSongSource
 import com.example.earwormdiary.utils.loadMusicFromCache
+import com.example.earwormdiary.utils.findArtistMatchIndex
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.time.LocalDate
 import java.util.UUID
+import android.util.AtomicFile
+import androidx.core.util.writeBytes
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.util.concurrent.atomic.AtomicReference
 
 object RecordStorage {
     private const val FILE_NAME = "daily_records.json"
+    private val writeLock = Any()
+    private data class PendingSave(val context: Context, val records: Map<LocalDate, DailyRecord>)
+    private val pendingSaves = Channel<PendingSave>(Channel.CONFLATED)
+    private val latestSave = AtomicReference<PendingSave?>()
+    init {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            for (save in pendingSaves) {
+                saveRecords(save.context, save.records)
+                latestSave.compareAndSet(save, null)
+            }
+        }
+    }
 
-    fun saveRecords(context: Context, records: Map<LocalDate, DailyRecord>) {
+    /** Immutable snapshots are written in order; rapid edits coalesce to the newest snapshot. */
+    fun enqueueSave(context: Context, snapshot: Map<LocalDate, DailyRecord>) {
+        val save = PendingSave(context.applicationContext, snapshot)
+        latestSave.set(save)
+        pendingSaves.trySend(save)
+    }
+
+    fun saveRecords(context: Context, records: Map<LocalDate, DailyRecord>) = synchronized(writeLock) {
         try {
             val jsonArray = JSONArray()
             records.forEach { (date, record) ->
@@ -39,19 +71,22 @@ object RecordStorage {
                 }
                 jsonArray.put(jsonObj)
             }
-            File(context.filesDir, FILE_NAME).writeText(jsonArray.toString())
+            AtomicFile(File(context.filesDir, FILE_NAME)).writeBytes(jsonArray.toString().toByteArray(Charsets.UTF_8))
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
 
-    fun loadRecords(context: Context): Map<LocalDate, DailyRecord> {
+    fun loadRecords(context: Context): Map<LocalDate, DailyRecord> = synchronized(writeLock) {
+        // A recreated Activity must also see the newest edit while its disk write is pending.
+        latestSave.get()?.takeIf { it.context.filesDir == context.filesDir }?.let { return@synchronized it.records }
         val resultMap = mutableMapOf<LocalDate, DailyRecord>()
         val file = File(context.filesDir, FILE_NAME)
-        if (!file.exists()) return resultMap
+        val atomicFile = AtomicFile(file)
+        if (!file.exists() && !File(context.filesDir, "$FILE_NAME.bak").exists()) return@synchronized resultMap
 
         try {
-            val jsonArray = JSONArray(file.readText())
+            val jsonArray = JSONArray(atomicFile.readFully().toString(Charsets.UTF_8))
             for (i in 0 until jsonArray.length()) {
                 val obj = jsonArray.getJSONObject(i)
                 val date = LocalDate.parse(obj.getString("date"))
@@ -88,7 +123,7 @@ object RecordStorage {
         } catch (e: Exception) {
             e.printStackTrace()
         }
-        return resultMap
+        resultMap
     }
 
     fun exportDataToUri(
@@ -148,7 +183,7 @@ object RecordStorage {
     suspend fun importDataFromUri(
         context: Context,
         uri: Uri
-    ): Triple<Map<LocalDate, DailyRecord>, List<Category>, List<String>> {
+    ): Triple<Map<LocalDate, DailyRecord>, List<Category>, List<String>> = withContext(Dispatchers.IO) {
         val resultMap = mutableMapOf<LocalDate, DailyRecord>()
         val currentCategories = CategoryStorage.loadCategories(context).toMutableList()
         val warningMessages = mutableListOf<String>()
@@ -157,15 +192,16 @@ object RecordStorage {
         try {
             val jsonString = context.contentResolver.openInputStream(uri)?.use { stream ->
                 stream.bufferedReader().use { it.readText() }
-            } ?: return Triple(emptyMap(), currentCategories, emptyList())
+            } ?: return@withContext Triple(emptyMap(), currentCategories, emptyList())
 
-            if (jsonString.isBlank()) return Triple(emptyMap(), currentCategories, emptyList())
+            if (jsonString.isBlank()) return@withContext Triple(emptyMap(), currentCategories, emptyList())
 
             val allSongs = loadMusicFromCache(context)
             val localSongGroups = allSongs.groupBy { it.title }
 
             val jsonArray = JSONArray(jsonString)
             for (i in 0 until jsonArray.length()) {
+                currentCoroutineContext().ensureActive()
                 val obj = jsonArray.getJSONObject(i)
                 if (!obj.has("date") || !hasAnySongTitle(obj)) continue
 
@@ -208,11 +244,12 @@ object RecordStorage {
                 CategoryStorage.saveCategories(context, currentCategories)
             }
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             e.printStackTrace()
             warningMessages.add("Import failed: ${e.message}")
         }
 
-        return Triple(resultMap, currentCategories, warningMessages)
+        Triple(resultMap, currentCategories, warningMessages)
     }
 
     private fun songToJson(song: LocalSong): JSONObject {
@@ -279,7 +316,7 @@ object RecordStorage {
         categoryName: String,
         currentCategories: MutableList<Category>
     ): Pair<String?, Boolean> {
-        if (categoryName.isBlank()) return Pair(null, false)
+        if (categoryName.isBlank() || categoryName == "未分类") return Pair(null, false)
 
         val existingCategory = currentCategories.find { it.name == categoryName }
         if (existingCategory != null) {
@@ -307,10 +344,7 @@ object RecordStorage {
                 return matches[0]
             }
 
-            val artistMatch = matches.find {
-                it.artist.equals(artist, ignoreCase = true) ||
-                    (artist.isNotBlank() && it.artist.contains(artist, ignoreCase = true))
-            }
+            val artistMatch = findArtistMatchIndex(artist, matches.map { it.artist })?.let { matches[it] }
 
             if (artistMatch != null) {
                 return artistMatch
@@ -343,7 +377,9 @@ object RecordStorage {
                 )
             }
             "NONE" -> LocalSong.createNone()
-            else -> LocalSong.createText(title)
+            // Keep the exported artist even when the local library has not been indexed yet.
+            // A later index refresh needs it to distinguish songs sharing the same title.
+            else -> LocalSong.createText(title, artist)
         }
     }
 }

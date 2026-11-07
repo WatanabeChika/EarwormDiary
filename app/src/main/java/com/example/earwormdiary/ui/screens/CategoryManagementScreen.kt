@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.automirrored.filled.LabelOff
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Delete
@@ -81,6 +82,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.earwormdiary.data.model.Category
 import com.example.earwormdiary.data.model.DailyRecord
+import com.example.earwormdiary.data.model.SongHistory
+import com.example.earwormdiary.data.model.UNCATEGORIZED_CATEGORY_ID
+import com.example.earwormdiary.data.model.UncategorizedCategory
+import com.example.earwormdiary.data.model.isUncategorized
 import java.time.LocalDate
 import java.util.UUID
 import kotlin.math.absoluteValue
@@ -106,12 +111,19 @@ fun CategoryManagementScreen(
     records: Map<LocalDate, DailyRecord>,
     selectedCategoryId: String?,
     onSelectedCategoryIdChange: (String?) -> Unit,
-    onCategoriesChanged: (List<Category>) -> Unit
+    onCategoriesChanged: (List<Category>) -> Unit,
+    onSongClick: (String) -> Unit,
+    sortByFrequency: Boolean,
+    histories: List<SongHistory>? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val localCategories = remember { mutableStateListOf<Category>() }
+    val hasUncategorized = remember(records, categories) {
+        val categoryIds = categories.map { it.id }.toSet()
+        records.values.any { record -> record.entries.any { it.isUncategorized(categoryIds) } }
+    }
 
     var showDialog by remember { mutableStateOf(false) }
     var editingCategory by remember { mutableStateOf<Category?>(null) }
@@ -130,9 +142,10 @@ fun CategoryManagementScreen(
     val scrollSpeed = 15f
     val itemSpacingPx = with(density) { 8.dp.toPx() }
 
-    LaunchedEffect(categories) {
+    LaunchedEffect(categories, hasUncategorized) {
         if (!isDragging) {
             localCategories.clear()
+            if (hasUncategorized) localCategories.add(UncategorizedCategory)
             localCategories.addAll(normalizeCategories(categories))
         }
     }
@@ -164,7 +177,8 @@ fun CategoryManagementScreen(
                 else -> null
             }
 
-            val rangeStart = if (draggedCategory.archived) activeCount else 0
+            val rangeStart = if (draggedCategory.archived) activeCount
+                else if (localCategories.firstOrNull()?.id == UNCATEGORIZED_CATEGORY_ID) 1 else 0
             val rangeEnd = if (draggedCategory.archived) localCategories.size else activeCount
             rawTarget?.coerceIn(rangeStart, rangeEnd)
         }
@@ -190,8 +204,9 @@ fun CategoryManagementScreen(
     }
 
     fun persistCategories(updated: List<Category>) {
-        val normalized = normalizeCategories(updated)
+        val normalized = normalizeCategories(updated.filterNot { it.id == UNCATEGORIZED_CATEGORY_ID })
         localCategories.clear()
+        if (hasUncategorized) localCategories.add(UncategorizedCategory)
         localCategories.addAll(normalized)
         onCategoriesChanged(normalized)
     }
@@ -207,7 +222,7 @@ fun CategoryManagementScreen(
         val newName = inputText.trim()
         if (newName.isBlank()) return
 
-        val isDuplicate = localCategories.any { existing ->
+        val isDuplicate = newName == UncategorizedCategory.name || localCategories.any { existing ->
             existing.name == newName && (editingCategory == null || existing.id != editingCategory?.id)
         }
         if (isDuplicate) {
@@ -251,7 +266,8 @@ fun CategoryManagementScreen(
         val draggedCategory = localCategories.getOrNull(fromIndex) ?: return
 
         var toIndex = targetInsertIndex ?: return
-        val rangeStart = if (draggedCategory.archived) activeCount else 0
+        val rangeStart = if (draggedCategory.archived) activeCount
+            else if (localCategories.firstOrNull()?.id == UNCATEGORIZED_CATEGORY_ID) 1 else 0
         val rangeEnd = if (draggedCategory.archived) localCategories.size else activeCount
         toIndex = toIndex.coerceIn(rangeStart, rangeEnd)
 
@@ -280,6 +296,7 @@ fun CategoryManagementScreen(
                         if (
                             hitItemInfo != null &&
                             hitCategory != null &&
+                            hitCategory.id != UNCATEGORIZED_CATEGORY_ID &&
                             down.position.x < handleWidthPx &&
                             revealedCategoryId == null
                         ) {
@@ -319,14 +336,15 @@ fun CategoryManagementScreen(
                         userScrollEnabled = !isDragging
                     ) {
                         itemsIndexed(localCategories, key = { _, item -> item.id }) { index, category ->
+                            val isFixed = category.id == UNCATEGORIZED_CATEGORY_ID
                             val isSource = isDragging && index == draggedItemIndex
                             val showArchivedHeader = category.archived && (index == 0 || !localCategories[index - 1].archived)
-                            val editAction: (() -> Unit)? = if (category.archived) {
+                            val editAction: (() -> Unit)? = if (category.archived || isFixed) {
                                 null
                             } else {
                                 { revealedCategoryId = null; openDialog(category) }
                             }
-                            val deleteAction: (() -> Unit)? = if (category.archived) {
+                            val deleteAction: (() -> Unit)? = if (category.archived || isFixed) {
                                 null
                             } else {
                                 { revealedCategoryId = null; deleteCategory(category.id) }
@@ -347,6 +365,7 @@ fun CategoryManagementScreen(
 
                                 CategoryItem(
                                     category = category,
+                                    isFixed = isFixed,
                                     elevation = 2.dp,
                                     onClick = {
                                         if (revealedCategoryId == category.id) {
@@ -506,8 +525,11 @@ fun CategoryManagementScreen(
                 selectedCategoryId?.let { activeCategoryId ->
                     CategoryStatsScreen(
                         categoryId = activeCategoryId,
-                        categories = localCategories,
-                        records = records
+                        categories = categories,
+                        records = records,
+                        onSongClick = onSongClick,
+                        sortByFrequency = sortByFrequency,
+                        histories = histories
                     )
                 }
             }
@@ -546,7 +568,8 @@ fun CategoryItem(
     onDelete: (() -> Unit)?,
     onArchiveToggle: () -> Unit,
     isActionsRevealed: Boolean,
-    onActionsRevealChange: (Boolean) -> Unit
+    onActionsRevealChange: (Boolean) -> Unit,
+    isFixed: Boolean = false
 ) {
     val tagColor = getCategoryColor(category.id)
     val actionAreaWidth = 52.dp
@@ -556,7 +579,7 @@ fun CategoryItem(
     )
 
     Box(modifier = Modifier.fillMaxWidth()) {
-        Box(
+        if (!isFixed) Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .width(actionAreaWidth)
@@ -578,7 +601,7 @@ fun CategoryItem(
                 .fillMaxWidth()
                 .offset(x = offsetX)
                 .clip(RoundedCornerShape(20.dp))
-                .pointerInput(category.id, isActionsRevealed) {
+                .then(if (isFixed) Modifier else Modifier.pointerInput(category.id, isActionsRevealed) {
                     var totalDrag = 0f
                     detectHorizontalDragGestures(
                         onDragStart = { totalDrag = 0f },
@@ -594,7 +617,7 @@ fun CategoryItem(
                             }
                         }
                     )
-                }
+                })
                 .clickable {
                     if (isActionsRevealed) {
                         onActionsRevealChange(false)
@@ -612,8 +635,8 @@ fun CategoryItem(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Default.Menu,
-                    contentDescription = "拖拽排序",
+                    imageVector = if (isFixed) Icons.AutoMirrored.Filled.LabelOff else Icons.Default.Menu,
+                    contentDescription = if (isFixed) "固定首位" else "拖拽排序",
                     tint = if (category.archived) {
                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                     } else {
@@ -649,7 +672,7 @@ fun CategoryItem(
                     modifier = Modifier.weight(1f)
                 )
 
-                if (!category.archived) {
+                if (!category.archived && !isFixed) {
                     CompactIconButton(
                         icon = Icons.Default.Edit,
                         tint = MaterialTheme.colorScheme.primary,

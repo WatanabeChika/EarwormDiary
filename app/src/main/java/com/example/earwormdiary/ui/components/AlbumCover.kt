@@ -40,19 +40,39 @@ import coil.request.ImageRequest
 import com.example.earwormdiary.data.model.LocalSong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 
-val maxMemory = (Runtime.getRuntime().maxMemory() / 1024).toInt()
-val cacheSize = maxMemory / 8
-val bitmapCache = object : LruCache<String, ImageBitmap>(cacheSize) {
+// Keep the original calendar preload budget so adjacent months can stay warm together.
+private val coverCacheSizeKb = (Runtime.getRuntime().maxMemory() / 1024 / 8).toInt()
+val bitmapCache = object : LruCache<String, ImageBitmap>(coverCacheSizeKb) {
     override fun sizeOf(key: String, value: ImageBitmap): Int {
         return (value.width * value.height * 4) / 1024
     }
 }
+private val missingCovers = LruCache<String, Boolean>(128)
+private val coverLocks = Array(16) { Mutex() }
+private val coverDecoders = Semaphore(2)
+private fun coverKey(uri: Uri, lastModified: Long) = "$uri#$lastModified"
 
 suspend fun loadLocalAudioCover(
     context: android.content.Context,
-    uri: Uri
+    uri: Uri,
+    lastModified: Long = 0L
 ): ImageBitmap? = withContext(Dispatchers.IO) {
+    val key = coverKey(uri, lastModified)
+    coverLocks[(key.hashCode() and Int.MAX_VALUE) % coverLocks.size].withLock {
+        bitmapCache.get(key)?.let { return@withContext it }
+        if (missingCovers.get(key) == true) return@withContext null
+        val bitmap = coverDecoders.withPermit { decodeLocalAudioCover(context, uri) }
+        if (bitmap != null) bitmapCache.put(key, bitmap) else missingCovers.put(key, true)
+        bitmap
+    }
+}
+
+private fun decodeLocalAudioCover(context: android.content.Context, uri: Uri): ImageBitmap? {
     val retriever = MediaMetadataRetriever()
     try {
         retriever.setDataSource(context, uri)
@@ -62,7 +82,7 @@ suspend fun loadLocalAudioCover(
             BitmapFactory.decodeByteArray(embeddedPicture, 0, embeddedPicture.size, options)
             options.inSampleSize = calculateInSampleSize(options, 200, 200)
             options.inJustDecodeBounds = false
-            return@withContext BitmapFactory
+            return BitmapFactory
                 .decodeByteArray(embeddedPicture, 0, embeddedPicture.size, options)
                 ?.asImageBitmap()
         }
@@ -74,7 +94,7 @@ suspend fun loadLocalAudioCover(
         } catch (_: Exception) {
         }
     }
-    null
+    return null
 }
 
 fun calculateInSampleSize(
@@ -157,25 +177,22 @@ fun AlbumCover(
     ) {
         if (isNetwork) {
             AsyncImage(
-                model = ImageRequest.Builder(context)
+                model = remember(context, song.albumArtUri) { ImageRequest.Builder(context)
                     .data(song.albumArtUri.toString())
                     .crossfade(true)
-                    .build(),
+                    .build() },
                 contentDescription = contentDescription,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
                 alignment = cropAlignment
             )
         } else {
-            val cacheKey = song.uri.toString()
-            var bitmap by remember(song.id) { mutableStateOf(bitmapCache.get(cacheKey)) }
+            val cacheKey = coverKey(song.uri, song.lastModified)
+            var bitmap by remember(cacheKey) { mutableStateOf(bitmapCache.get(cacheKey)) }
 
-            LaunchedEffect(song.id) {
+            LaunchedEffect(cacheKey) {
                 if (bitmap == null) {
-                    loadLocalAudioCover(context, song.uri)?.let {
-                        bitmapCache.put(cacheKey, it)
-                        bitmap = it
-                    }
+                    bitmap = loadLocalAudioCover(context, song.uri, song.lastModified)
                 }
             }
 

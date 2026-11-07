@@ -11,7 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -23,6 +24,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,30 +33,38 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.earwormdiary.data.model.Category
 import com.example.earwormdiary.data.model.DailyRecord
-import com.example.earwormdiary.data.model.RecordEntry
+import com.example.earwormdiary.data.model.buildSongHistories
+import com.example.earwormdiary.data.model.SongHistory
+import com.example.earwormdiary.data.model.UNCATEGORIZED_CATEGORY_ID
+import com.example.earwormdiary.data.model.UncategorizedCategory
 import com.example.earwormdiary.ui.components.SongRecordCard
 import java.time.LocalDate
-
-private data class CategoryRecordMatch(
-    val date: LocalDate,
-    val entry: RecordEntry
-)
 
 @Composable
 fun CategoryStatsScreen(
     categoryId: String,
     categories: List<Category>,
-    records: Map<LocalDate, DailyRecord>
+    records: Map<LocalDate, DailyRecord>,
+    onSongClick: (String) -> Unit,
+    sortByFrequency: Boolean,
+    histories: List<SongHistory>? = null
 ) {
-    val category = categories.find { it.id == categoryId }
-    val matches = records
-        .toList()
-        .sortedByDescending { it.first }
-        .flatMap { (date, record) ->
-            record.entries
-                .filter { it.categoryId == categoryId }
-                .map { entry -> CategoryRecordMatch(date = date, entry = entry) }
+    val category = if (categoryId == UNCATEGORIZED_CATEGORY_ID) UncategorizedCategory
+        else categories.find { it.id == categoryId }
+    val listState = rememberLazyListState()
+    val songHistories = histories ?: remember(records) { buildSongHistories(records) }
+    val matches = remember(songHistories, categories, categoryId, sortByFrequency) {
+        val knownCategoryIds = categories.map { it.id }.filterNot { it == UNCATEGORIZED_CATEGORY_ID }.toSet()
+        songHistories.mapNotNull { it.inCategory(categoryId, knownCategoryIds) }.let { songs ->
+            if (sortByFrequency) {
+                songs.sortedWith(compareByDescending<SongHistory> { it.count }
+                    .thenByDescending { it.latest.date }.thenBy { it.key })
+            } else {
+                songs.sortedWith(compareByDescending<SongHistory> { it.latest.date }
+                    .thenBy { it.key })
+            }
         }
+    }
 
     if (category == null) {
         Box(
@@ -70,16 +81,19 @@ fun CategoryStatsScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "summary") {
             CategoryStatsHeader(
                 category = category,
-                recordCount = matches.size
+                recordCount = matches.sumOf { it.count },
+                songCount = matches.size,
+                sortByFrequency = sortByFrequency
             )
         }
 
@@ -106,14 +120,14 @@ fun CategoryStatsScreen(
                 }
             }
         } else {
-            itemsIndexed(
-                matches,
-                key = { index, match -> "${match.date}-$index-${match.entry.song.id}-${match.entry.song.title}" }
-            ) { _, match ->
+            items(matches, key = { it.key }) { match ->
                 SongRecordCard(
-                    date = match.date,
-                    entry = match.entry,
-                    categories = categories
+                    date = match.latest.date,
+                    entry = match.latest.entry,
+                    categories = categories,
+                    showCategories = false,
+                    appearanceCount = match.count,
+                    onClick = { onSongClick(match.key) }
                 )
             }
         }
@@ -123,7 +137,9 @@ fun CategoryStatsScreen(
 @Composable
 private fun CategoryStatsHeader(
     category: Category,
-    recordCount: Int
+    recordCount: Int,
+    songCount: Int,
+    sortByFrequency: Boolean
 ) {
     val tagColor = getCategoryColor(category.id)
 
@@ -163,8 +179,13 @@ private fun CategoryStatsHeader(
             }
 
             Text(
-                text = "当前共有 $recordCount 条歌曲记录使用这个类别。",
+                text = "共 $songCount 首歌曲，在此类别中出现 $recordCount 次。",
                 style = MaterialTheme.typography.titleMedium
+            )
+            Text(
+                text = if (sortByFrequency) "排序：出现频次（从高到低）" else "排序：最近出现（从近到远）",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

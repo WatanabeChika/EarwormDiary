@@ -6,8 +6,6 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import androidx.core.net.toUri
 import com.example.earwormdiary.data.model.LocalSong
@@ -21,7 +19,7 @@ data class SimpleMediaFile(
     val lastModified: Long
 )
 
-suspend fun buildMusicIndex(context: Context, folderUris: List<Uri>): List<LocalSong> {
+suspend fun buildMusicIndex(context: Context, folderUris: List<Uri>): List<LocalSong> = withContext(Dispatchers.IO) {
     val startTime = System.currentTimeMillis()
 
     // A. 读取旧缓存
@@ -42,6 +40,7 @@ suspend fun buildMusicIndex(context: Context, folderUris: List<Uri>): List<Local
                 // 开始递归
                 collectFilesRecursiveFast(context, treeUri, rootDocId, list)
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Log.e(TAG, "无法访问文件夹: $treeUri", e)
             }
         }
@@ -51,31 +50,34 @@ suspend fun buildMusicIndex(context: Context, folderUris: List<Uri>): List<Local
     Log.d(TAG, "文件收集完毕. 数量: ${allFiles.size}. 耗时: ${System.currentTimeMillis() - collectStartTime}ms")
 
     // C. 并发处理元数据 (这里依然需要并发，因为 setDataSource 是 IO 阻塞操作)
-    val semaphore = Semaphore(5)
     var hitCount = 0
     var missCount = 0
 
-    val newSongList = withContext(Dispatchers.IO) {
-        allFiles.map { file ->
-            async {
-                semaphore.withPermit {
-                    val result = processFileFast(context, file, oldCacheMap)
-                    if (result.second) hitCount++ else missCount++
-                    result.first
+    // Bound live jobs as well as retrievers; a large library must not allocate one coroutine per file.
+    val newSongList = coroutineScope {
+        buildList {
+            for (offset in allFiles.indices step 5) {
+                ensureActive()
+                val batch = (offset until minOf(offset + 5, allFiles.size)).map { index ->
+                    async { processFileFast(context, allFiles[index], oldCacheMap) }
+                }.awaitAll()
+                batch.forEach { (song, hit) ->
+                    if (hit) hitCount++ else missCount++
+                    if (song != null) add(song)
                 }
             }
-        }.awaitAll().filterNotNull()
+        }
     }
 
     Log.d(TAG, "索引建立完毕. 命中: $hitCount, 解析: $missCount. 总耗时: ${System.currentTimeMillis() - startTime}ms")
 
     // D. 保存
     saveCache(context, newSongList)
-    return newSongList
+    newSongList
 }
 
 // 基于 DocId 的递归
-private fun collectFilesRecursiveFast(
+private suspend fun collectFilesRecursiveFast(
     context: Context,
     treeUri: Uri,
     parentDocId: String,
@@ -104,6 +106,7 @@ private fun collectFilesRecursiveFast(
         val dateCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
 
         while (c.moveToNext()) {
+            currentCoroutineContext().ensureActive()
             // 注意：某些 Provider 可能返回 null，做好防护
             val docId = if (idCol >= 0) c.getString(idCol) else continue
             val name = if (nameCol >= 0) c.getString(nameCol) ?: "Unknown" else "Unknown"

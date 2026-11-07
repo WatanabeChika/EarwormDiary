@@ -38,6 +38,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import androidx.core.graphics.toColorInt
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withClip
@@ -68,29 +70,18 @@ object CalendarImageExporter {
         val months = buildMonthRange(startMonth, endMonth)
         require(months.size <= 12) { "最多只能导出 12 个月。" }
 
-        val monthRecords = records.filterKeys { date ->
-            val month = YearMonth.from(date)
-            !month.isBefore(startMonth) && !month.isAfter(endMonth)
-        }
-        val artworkMap = loadArtworkBitmaps(context, monthRecords.values)
         val monthWidthPx = if (months.size == 1) 1880 else 1440
-        val monthBitmaps = months.map { month ->
-            renderMonthBitmap(
-                month = month,
-                records = monthRecords,
-                artworkMap = artworkMap,
-                widthPx = monthWidthPx
+        val finalBitmap = renderMonthsBitmap(context, months, records, monthWidthPx)
+        try {
+            val fileName = buildFileName(startMonth, endMonth)
+            val savedPath = saveBitmap(context, finalBitmap, fileName)
+            CalendarImageExportResult(
+                relativePath = savedPath,
+                monthCount = months.size
             )
+        } finally {
+            finalBitmap.recycle()
         }
-
-        val finalBitmap = stitchBitmaps(monthBitmaps)
-
-        val fileName = buildFileName(startMonth, endMonth)
-        val savedPath = saveBitmap(context, finalBitmap, fileName)
-        CalendarImageExportResult(
-            relativePath = savedPath,
-            monthCount = months.size
-        )
     }
 
     private fun buildMonthRange(startMonth: YearMonth, endMonth: YearMonth): List<YearMonth> {
@@ -365,38 +356,52 @@ object CalendarImageExporter {
         return Rect(left, top, left + cropWidth, top + cropHeight)
     }
 
-    private fun stitchBitmaps(bitmaps: List<Bitmap>): Bitmap {
-        require(bitmaps.isNotEmpty()) { "No month bitmaps to stitch." }
+    /** Retain only the output canvas and one month's artwork/rendering at a time. */
+    internal suspend fun renderMonthsBitmap(
+        context: Context,
+        months: List<YearMonth>,
+        records: Map<LocalDate, DailyRecord>,
+        monthWidthPx: Int
+    ): Bitmap = withContext(Dispatchers.IO) {
+        require(months.isNotEmpty()) { "No months to render." }
         val columns = when {
-            bitmaps.size <= 3 -> 1
-            bitmaps.size == 4 -> 2
+            months.size <= 3 -> 1
+            months.size == 4 -> 2
             else -> 3
         }
-        val rows = ceil(bitmaps.size / columns.toDouble()).toInt()
+        val rows = ceil(months.size / columns.toDouble()).toInt()
         val spacing = 32
         val outerMargin = 92
-        val columnWidth = bitmaps.maxOf { it.width }
-        val rowHeights = (0 until rows).map { row ->
-            bitmaps.drop(row * columns).take(columns).maxOf { it.height }
-        }
-
-        val width = columnWidth * columns + spacing * (columns - 1) + outerMargin * 2
-        val height = rowHeights.sum() + spacing * (rows - 1) + outerMargin * 2
-        val merged = createBitmap(width, height)
-        val canvas = Canvas(merged)
-        drawMagazineBackground(canvas, width.toFloat(), height.toFloat())
-
-        var top = outerMargin
-        repeat(rows) { row ->
-            var left = outerMargin
-            bitmaps.drop(row * columns).take(columns).forEach { bitmap ->
-                canvas.drawBitmap(bitmap, left.toFloat(), top.toFloat(), null)
-                left += columnWidth + spacing
+        var merged: Bitmap? = null
+        try {
+            months.forEachIndexed { index, month ->
+                currentCoroutineContext().ensureActive()
+                val monthRecords = records.filterKeys { YearMonth.from(it) == month }
+                val artwork = loadArtworkBitmaps(context, monthRecords.values)
+                var bitmap: Bitmap? = null
+                try {
+                    bitmap = renderMonthBitmap(month, monthRecords, artwork, monthWidthPx)
+                    if (merged == null) {
+                        // buildCalendarRows always includes six weeks, so all months share a height.
+                        val width = monthWidthPx * columns + spacing * (columns - 1) + outerMargin * 2
+                        val height = bitmap.height * rows + spacing * (rows - 1) + outerMargin * 2
+                        merged = createBitmap(width, height).also {
+                            drawMagazineBackground(Canvas(it), width.toFloat(), height.toFloat())
+                        }
+                    }
+                    Canvas(checkNotNull(merged)).drawBitmap(bitmap,
+                        (outerMargin + (index % columns) * (monthWidthPx + spacing)).toFloat(),
+                        (outerMargin + (index / columns) * (bitmap.height + spacing)).toFloat(), null)
+                } finally {
+                    bitmap?.recycle()
+                    artwork.values.forEach { it.recycle() }
+                }
             }
-            top += rowHeights[row] + spacing
+            checkNotNull(merged)
+        } catch (error: Throwable) {
+            merged?.recycle()
+            throw error
         }
-
-        return merged
     }
 
     private suspend fun loadArtworkBitmaps(
@@ -409,31 +414,35 @@ object CalendarImageExporter {
             .filterNot { it.isNone || it.isText }
             .distinctBy { artworkKey(it) }
 
-        val pairs = songs.map { song ->
-            async {
-                val bitmap = if (song.albumArtUri.toString().startsWith("http")) {
-                    loadRemoteBitmap(context, song.albumArtUri.toString())
-                } else {
-                    loadLocalBitmap(context, song.uri)
-                }
-                artworkKey(song) to bitmap
-            }
-        }.awaitAll()
-
         val result = mutableMapOf<String, Bitmap>()
-        pairs.forEach { (key, bitmap) ->
-            if (bitmap != null) {
-                result[key] = bitmap
+        try {
+            for (offset in songs.indices step 3) {
+                currentCoroutineContext().ensureActive()
+                val pairs = (offset until minOf(offset + 3, songs.size)).map { index ->
+                    async {
+                        val song = songs[index]
+                        val bitmap = if (song.albumArtUri.toString().startsWith("http")) {
+                            loadRemoteBitmap(context, song.albumArtUri.toString())
+                        } else {
+                            loadLocalBitmap(context, song.uri)
+                        }
+                        artworkKey(song) to bitmap
+                    }
+                }.awaitAll()
+                pairs.forEach { (key, bitmap) -> if (bitmap != null) result[key] = bitmap }
             }
+            result
+        } catch (error: Throwable) {
+            result.values.forEach { it.recycle() }
+            throw error
         }
-        result
     }
 
     private suspend fun loadRemoteBitmap(context: Context, url: String): Bitmap? {
         val request = ImageRequest.Builder(context)
             .data(url)
             .allowHardware(false)
-            .size(1200)
+            .size(256)
             .build()
         val result = context.imageLoader.execute(request)
         return (result as? SuccessResult)?.drawable?.let { drawable ->
@@ -455,7 +464,7 @@ object CalendarImageExporter {
             val picture = retriever.embeddedPicture ?: return null
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(picture, 0, picture.size, options)
-            options.inSampleSize = calculateInSampleSize(options, 1200, 1200)
+            options.inSampleSize = calculateInSampleSize(options, 256, 256)
             options.inJustDecodeBounds = false
             BitmapFactory.decodeByteArray(picture, 0, picture.size, options)
         } catch (_: Exception) {

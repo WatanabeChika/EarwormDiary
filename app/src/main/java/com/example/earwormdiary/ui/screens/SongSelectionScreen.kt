@@ -54,6 +54,8 @@ import com.example.earwormdiary.utils.loadMusicFromCache
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val ONLINE_RESULT_LIMIT = 20
 
@@ -108,7 +110,6 @@ fun SongSelectionView(
         isLoading = true
         try {
             allSongs = loadMusicFromCache(context)
-            filteredSongs = allSongs.filterNot { excludedSongKeys.contains(songSelectionKey(it)) }
         } catch (exception: Exception) {
             exception.printStackTrace()
         } finally {
@@ -122,14 +123,16 @@ fun SongSelectionView(
         idMatchedKeys = emptySet()
         selectedProvider = null
 
-        filteredSongs = if (searchQuery.isBlank()) {
-            allSongs.filterNot { excludedSongKeys.contains(songSelectionKey(it)) }
-        } else {
-            allSongs.filter {
-                !excludedSongKeys.contains(songSelectionKey(it)) && (
-                    it.title.contains(searchQuery, ignoreCase = true) ||
-                        it.artist.contains(searchQuery, ignoreCase = true)
-                )
+        filteredSongs = withContext(Dispatchers.Default) {
+            if (searchQuery.isBlank()) {
+                allSongs.filterNot { excludedSongKeys.contains(songSelectionKey(it)) }
+            } else {
+                allSongs.filter {
+                    !excludedSongKeys.contains(songSelectionKey(it)) && (
+                        it.title.contains(searchQuery, ignoreCase = true) ||
+                            it.artist.contains(searchQuery, ignoreCase = true)
+                    )
+                }
             }
         }
     }
@@ -493,17 +496,9 @@ private fun looksLikeQqMusicId(query: String): Boolean {
         trimmed.any { it.isLetter() }
 }
 
-private fun songSelectionKey(song: LocalSong): String {
-    return when {
-        song.isNone -> "none"
-        song.isText -> "text:${song.title.trim().lowercase()}"
-        else -> {
-            val normalizedTitle = song.title.trim().lowercase()
-            val normalizedArtist = song.artist.trim().lowercase()
-            "song:$normalizedTitle::$normalizedArtist"
-        }
-    }
-}
+private fun songSelectionKey(song: LocalSong): String = com.example.earwormdiary.data.model.songHistoryKey(
+    song.title, song.artist, song.isText, song.isNone
+)
 
 private fun songItemStableKey(song: LocalSong): String {
     return when {

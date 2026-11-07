@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,7 +62,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -74,24 +78,23 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import coil.imageLoader
-import coil.request.ImageRequest
 import com.example.earwormdiary.data.model.Category
 import com.example.earwormdiary.data.model.DailyRecord
 import com.example.earwormdiary.ui.components.CategorySelectionDialog
 import com.example.earwormdiary.ui.components.DailyRecordCover
-import com.example.earwormdiary.ui.components.bitmapCache
-import com.example.earwormdiary.ui.components.loadLocalAudioCover
+import com.example.earwormdiary.ui.components.SongRecordCard
+import com.example.earwormdiary.data.model.historyKey
+import com.example.earwormdiary.ui.components.preloadCalendarArtwork
 import java.time.LocalDate
 import java.time.YearMonth
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 
 private enum class CalendarSongActionType {
     REPLACE,
@@ -110,43 +113,37 @@ fun CalendarScreen(
     onDeleteSong: (LocalDate, Int) -> Unit,
     onRemoveRecord: (LocalDate) -> Unit,
     onCopyRecord: (LocalDate, LocalDate) -> Unit,
-    onUpdateRecord: (DailyRecord) -> Unit
+    onUpdateRecord: (DailyRecord) -> Unit,
+    onSongClick: (String) -> Unit,
+    onModalOpened: () -> Unit,
+    focusRequestId: Int,
+    onFocusRequestApplied: (Int) -> Unit
 ) {
     val context = LocalContext.current
-    val imageLoader = context.imageLoader
-    var currentMonth by remember { mutableStateOf(YearMonth.from(selectedDate)) }
+    var currentMonth by rememberSaveable(stateSaver = Saver<YearMonth, String>(
+        save = { it.toString() }, restore = { YearMonth.parse(it) }
+    )) { mutableStateOf(YearMonth.from(selectedDate)) }
     var showDatePicker by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    var appliedFocusRequest by rememberSaveable { mutableIntStateOf(focusRequestId) }
+    val monthTransition = updateTransition(currentMonth, label = "calendar_month_animation")
+    LaunchedEffect(focusRequestId) {
+        if (appliedFocusRequest != focusRequestId) {
+            val targetMonth = YearMonth.from(selectedDate)
+            currentMonth = targetMonth
+            scrollState.scrollTo(0)
+            snapshotFlow {
+                monthTransition.currentState == targetMonth && monthTransition.targetState == targetMonth &&
+                    !monthTransition.isRunning
+            }.first { it }
+            appliedFocusRequest = focusRequestId
+        }
+        onFocusRequestApplied(focusRequestId)
+    }
 
     LaunchedEffect(currentMonth, records) {
-        withContext(Dispatchers.IO) {
-            val startMonth = currentMonth.minusMonths(1)
-            val endMonth = currentMonth.plusMonths(1)
-
-            val recordsToPreload = records.filterKeys { date ->
-                val recordMonth = YearMonth.from(date)
-                !recordMonth.isBefore(startMonth) && !recordMonth.isAfter(endMonth)
-            }
-
-            recordsToPreload.values.forEach { record ->
-                record.entries.forEach { entry ->
-                    val song = entry.song
-                    if (song.isNone || song.isText) return@forEach
-
-                    if (song.albumArtUri.toString().startsWith("http")) {
-                        imageLoader.enqueue(
-                            ImageRequest.Builder(context)
-                                .data(song.albumArtUri.toString())
-                                .build()
-                        )
-                    } else {
-                        val cacheKey = song.uri.toString()
-                        if (bitmapCache.get(cacheKey) == null) {
-                            loadLocalAudioCover(context, song.uri)?.let { bitmapCache.put(cacheKey, it) }
-                        }
-                    }
-                }
-            }
-        }
+        preloadCalendarArtwork(context, records,
+            listOf(currentMonth, currentMonth.minusMonths(1), currentMonth.plusMonths(1)))
     }
 
     if (showDatePicker) {
@@ -164,7 +161,7 @@ fun CalendarScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFFF5F5F5))
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
     ) {
         Card(
             modifier = Modifier
@@ -178,13 +175,12 @@ fun CalendarScreen(
                 MonthHeader(
                     currentMonth = currentMonth,
                     onMonthChange = { currentMonth = it },
-                    onTitleClick = { showDatePicker = true }
+                    onTitleClick = { onModalOpened(); showDatePicker = true }
                 )
                 DaysOfWeekHeader()
                 Spacer(modifier = Modifier.height(8.dp))
 
-                AnimatedContent(
-                    targetState = currentMonth,
+                monthTransition.AnimatedContent(
                     transitionSpec = {
                         if (targetState.isAfter(initialState)) {
                             (slideInHorizontally { it } + fadeIn()).togetherWith(
@@ -195,8 +191,7 @@ fun CalendarScreen(
                                 slideOutHorizontally { it } + fadeOut()
                             )
                         }
-                    },
-                    label = "calendar_month_animation"
+                    }
                 ) { targetMonth ->
                     ManualCalendarGrid(
                         currentMonth = targetMonth,
@@ -244,7 +239,9 @@ fun CalendarScreen(
             onDeleteAllSongs = { onRemoveRecord(selectedDate) },
             onUpdateCategory = { index, categoryId ->
                 records[selectedDate]?.let { onUpdateRecord(it.updateCategory(index, categoryId)) }
-            }
+            },
+            onSongClick = onSongClick,
+            onModalOpened = onModalOpened
         )
 
         Spacer(modifier = Modifier.height(40.dp))
@@ -480,7 +477,7 @@ fun ManualCalendarGrid(
         return null
     }
 
-    Box(modifier = Modifier.padding(horizontal = 8.dp)) {
+    Box(modifier = Modifier.padding(horizontal = 8.dp).testTag("calendar-month-$currentMonth")) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -675,7 +672,9 @@ fun DetailArea(
     onReplaceAllSongs: () -> Unit,
     onDeleteSong: (Int) -> Unit,
     onDeleteAllSongs: () -> Unit,
-    onUpdateCategory: (Int, String?) -> Unit
+    onUpdateCategory: (Int, String?) -> Unit,
+    onSongClick: (String) -> Unit,
+    onModalOpened: () -> Unit
 ) {
     var showCategoryDialog by remember { mutableStateOf(false) }
     var editingCategoryIndex by remember { mutableIntStateOf(0) }
@@ -689,87 +688,17 @@ fun DetailArea(
         if (record != null) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 record.entries.forEachIndexed { index, entry ->
-                    val currentCategory = categories.find { it.id == entry.categoryId }
-                    val categoryColor = currentCategory?.let { getCategoryColor(it.id).copy(alpha = 0.2f) }
-                        ?: MaterialTheme.colorScheme.surfaceVariant
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        elevation = CardDefaults.cardElevation(3.dp)
-                    ) {
-                        BoxWithConstraints(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp)
-                        ) {
-                            val coverSize = maxWidth * 0.43f
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                            Card(
-                                modifier = Modifier
-                                    .size(coverSize),
-                                elevation = CardDefaults.cardElevation(4.dp),
-                                shape = MaterialTheme.shapes.medium
-                            ) {
-                                DailyRecordCover(
-                                    record = DailyRecord(date = record.date, entries = listOf(entry)),
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.width(14.dp))
-
-                            Column(
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                SelectionContainer {
-                                    Column {
-                                        Text(
-                                            text = entry.song.title,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            color = Color.Black,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = "歌手: ${entry.song.artist}",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = Color.DarkGray
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = "日期: $date",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color.Gray
-                                        )
-                                    }
-                                }
-
-                                if (!entry.song.isNone) {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Surface(
-                                        color = categoryColor,
-                                        shape = RoundedCornerShape(50),
-                                        onClick = {
-                                            editingCategoryIndex = index
-                                            showCategoryDialog = true
-                                        }
-                                    ) {
-                                        Text(
-                                            text = currentCategory?.name ?: "未分类",
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                            }
+                    SongRecordCard(
+                        date = date,
+                        entry = entry,
+                        categories = categories,
+                        onClick = if (entry.song.isNone) null else { { onSongClick(entry.song.historyKey()) } },
+                        onCategoryClick = {
+                            onModalOpened()
+                            editingCategoryIndex = index
+                            showCategoryDialog = true
                         }
-                    }
-                }
+                    )
                 }
 
                 Row(
@@ -786,6 +715,7 @@ fun DetailArea(
                         ),
                         onClick = {
                             if (record.songCount > 1) {
+                                onModalOpened()
                                 pendingAction = CalendarSongActionType.DELETE
                             } else {
                                 onDeleteSong(0)
@@ -799,6 +729,7 @@ fun DetailArea(
                         modifier = Modifier.weight(1f),
                         onClick = {
                             if (record.songCount > 1) {
+                                onModalOpened()
                                 pendingAction = CalendarSongActionType.REPLACE
                             } else {
                                 onReplaceSong(0)

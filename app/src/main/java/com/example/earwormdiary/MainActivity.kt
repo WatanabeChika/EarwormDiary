@@ -5,6 +5,9 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.OnBackPressedCallback
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -32,8 +35,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -46,6 +53,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
@@ -64,6 +72,17 @@ import com.example.earwormdiary.data.local.CategoryStorage
 import com.example.earwormdiary.data.local.RecordStorage
 import com.example.earwormdiary.data.model.Category
 import com.example.earwormdiary.data.model.DailyRecord
+import com.example.earwormdiary.data.model.HistoryCategoryEdit
+import com.example.earwormdiary.data.model.buildSongHistories
+import com.example.earwormdiary.data.model.recategorizeSongHistory
+import com.example.earwormdiary.ui.components.SongHistorySheet
+import com.example.earwormdiary.ui.components.preloadCalendarArtwork
+import com.example.earwormdiary.ui.components.CategorySelectionDialog
+import com.example.earwormdiary.ui.components.FrostedHistoryBackground
+import com.example.earwormdiary.ui.components.UpwardDismissContainer
+import com.example.earwormdiary.ui.components.UpwardDismissState
+import com.example.earwormdiary.ui.screens.HistorySearchScreen
+import com.example.earwormdiary.ui.screens.rememberHistorySearchState
 import com.example.earwormdiary.ui.screens.CalendarScreen
 import com.example.earwormdiary.ui.screens.CategoryManagementScreen
 import com.example.earwormdiary.ui.screens.DataBackupScreen
@@ -72,19 +91,28 @@ import com.example.earwormdiary.ui.screens.SettingsMenuScreen
 import com.example.earwormdiary.ui.screens.SongSelectionView
 import com.example.earwormdiary.ui.screens.TodayScreen
 import java.time.LocalDate
+import java.time.YearMonth
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
-import coil.imageLoader
-import coil.request.ImageRequest
-import com.example.earwormdiary.ui.components.bitmapCache
-import com.example.earwormdiary.ui.components.loadLocalAudioCover
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.time.YearMonth
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import com.example.earwormdiary.data.model.SongHistory
 
 private const val EDIT_MODE_ADD = "add"
 private const val EDIT_MODE_REPLACE = "replace"
 private const val EDIT_MODE_REPLACE_ALL = "replace_all"
+
+@Stable
+private class DiaryState {
+    val records = mutableStateMapOf<LocalDate, DailyRecord>()
+    var categories by mutableStateOf(emptyList<Category>())
+    var loaded by mutableStateOf(false)
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -102,53 +130,27 @@ class MainActivity : ComponentActivity() {
 fun AppEntry() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val navController = rememberNavController()
-
-    val initialRecords = remember { RecordStorage.loadRecords(context) }
-    val records = remember { mutableStateMapOf<LocalDate, DailyRecord>().apply { putAll(initialRecords) } }
-
-    val imageLoader = context.imageLoader
-    LaunchedEffect(records) {
-        if (records.isNotEmpty()) {
-            withContext(Dispatchers.IO) {
-                val currentMonth = YearMonth.now()
-
-                val thisMonthRecords = records.filterKeys { date ->
-                    YearMonth.from(date) == currentMonth
-                }
-
-                thisMonthRecords.values.forEach { record ->
-                    record.entries.forEach { entry ->
-                        val song = entry.song
-                        if (song.isNone || song.isText) return@forEach
-
-                        val isNetwork = song.albumArtUri.toString().startsWith("http")
-
-                        if (isNetwork) {
-                            val request = ImageRequest.Builder(context)
-                                .data(song.albumArtUri.toString())
-                                .build()
-                            imageLoader.enqueue(request)
-                        } else {
-                            val cacheKey = song.uri.toString()
-                            if (bitmapCache.get(cacheKey) == null) {
-                                val loadedBitmap = loadLocalAudioCover(context, song.uri)
-                                if (loadedBitmap != null) {
-                                    bitmapCache.put(cacheKey, loadedBitmap)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    val diary = remember { DiaryState() }
+    LaunchedEffect(diary) {
+        val (loadedRecords, loadedCategories) = withContext(Dispatchers.IO) {
+            RecordStorage.loadRecords(context) to CategoryStorage.loadCategories(context)
+        }
+        Snapshot.withMutableSnapshot {
+            diary.records.putAll(loadedRecords)
+            diary.categories = loadedCategories
+            diary.loaded = true
         }
     }
+    if (!diary.loaded) {
+        Surface(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        }
+        return
+    }
+    val records = diary.records
 
     fun save() {
-        RecordStorage.saveRecords(context, records)
-    }
-
-    fun navigateToSelection(date: LocalDate, mode: String, index: Int = -1) {
-        navController.navigateSingle("selection/$date/$mode/$index")
+        RecordStorage.enqueueSave(context, records.toMap())
     }
 
     fun updateRecord(date: LocalDate, transform: (DailyRecord) -> DailyRecord?) {
@@ -162,7 +164,11 @@ fun AppEntry() {
         save()
     }
 
-    var calendarSelectedDate by remember { mutableStateOf(LocalDate.now()) }
+    var calendarSelectedDate by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.Saver<LocalDate, String>(
+        save = { it.toString() }, restore = { LocalDate.parse(it) }
+    )) { mutableStateOf(LocalDate.now()) }
+    var calendarFocusRequest by rememberSaveable { mutableIntStateOf(0) }
+    var calendarAppliedFocusRequest by remember { mutableIntStateOf(-1) }
 
     val prefs = remember { context.getSharedPreferences("music_prefs", Context.MODE_PRIVATE) }
     val savedUris = remember {
@@ -175,28 +181,102 @@ fun AppEntry() {
         prefs.edit { putStringSet("folder_uris", newUris.map { it.toString() }.toSet()) }
     }
 
-    var categories by remember { mutableStateOf(CategoryStorage.loadCategories(context)) }
+    val categories = diary.categories
 
     fun updateCategories(newCategories: List<Category>) {
-        categories = newCategories
+        diary.categories = newCategories
         CategoryStorage.saveCategories(context, newCategories)
     }
 
-    var selectedCategoryStatsId by remember { mutableStateOf<String?>(null) }
+    var selectedCategoryStatsId by rememberSaveable { mutableStateOf<String?>(null) }
+    var categoryStatsSortByFrequency by rememberSaveable(selectedCategoryStatsId) { mutableStateOf(false) }
 
+    val recordSnapshot = records.toMap()
+    LaunchedEffect(recordSnapshot) {
+        preloadCalendarArtwork(context, recordSnapshot, listOf(YearMonth.now()))
+    }
+    val histories by produceState(emptyList<SongHistory>(), recordSnapshot) {
+        value = withContext(Dispatchers.Default) { buildSongHistories(recordSnapshot) }
+    }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination?.route
-    val showBottomBar = currentDestination == "today" || currentDestination == "calendar"
+    val historySearchState = rememberHistorySearchState(histories, enabled = currentDestination == "history/search")
+    val historySearchDismissState = remember { UpwardDismissState() }
+    var historySongKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedHistory = histories.find { it.key == historySongKey }
+    var historyPreloadDates by remember { mutableStateOf(emptyList<LocalDate>()) }
+    LaunchedEffect(selectedHistory?.key, historyPreloadDates, recordSnapshot) {
+        if (selectedHistory != null) {
+            preloadCalendarArtwork(context, recordSnapshot, historyPreloadDates.map { YearMonth.from(it) }.distinct())
+        }
+    }
+    val historySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var historyCategoryEdit by remember { mutableStateOf<HistoryCategoryEdit?>(null) }
+    var historyJumpInProgress by remember { mutableStateOf(false) }
+    // The exact source back-stack entry is retained until the user leaves the preview flow.
+    var calendarReturnEntryId by rememberSaveable { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+
+    val isCalendar = currentDestination == "calendar" || currentDestination == "calendar/history"
+    val showBottomBar = currentDestination == "today" || isCalendar
+
+    fun invalidateCalendarReturn() {
+        calendarReturnEntryId = null
+    }
+
+    fun navigateManually(route: String) {
+        if (historyJumpInProgress || navController.currentBackStackEntry?.lifecycle?.currentState != Lifecycle.State.RESUMED) return
+        invalidateCalendarReturn()
+        if (navController.currentDestination?.route == "calendar/history") {
+            // A manual action commits the preview as the normal calendar and drops the return chain.
+            navController.navigate(if (route == "today") "today" else "calendar") {
+                popUpTo("today")
+                launchSingleTop = true
+            }
+            if (route != "calendar" && route != "today") navController.navigate(route)
+        } else navController.navigateSingle(route)
+    }
+
+    fun navigateToSelection(date: LocalDate, mode: String, index: Int = -1) {
+        navigateManually("selection/$date/$mode/$index")
+    }
+
+    fun closeHistorySearch() {
+        if (!historyJumpInProgress && navController.currentDestination?.route == "history/search") {
+            navController.popBackStack()
+        }
+    }
+
+    fun openSongHistory(key: String) {
+        if (historyJumpInProgress || navController.currentBackStackEntry?.lifecycle?.currentState != Lifecycle.State.RESUMED) return
+        invalidateCalendarReturn()
+        historyCategoryEdit = null
+        historyPreloadDates = emptyList()
+        historySongKey = key
+    }
+
+    fun returnFromCalendar() {
+        if (historyJumpInProgress || navController.currentBackStackEntry?.lifecycle?.currentState != Lifecycle.State.RESUMED) return
+        val sourceId = calendarReturnEntryId
+        invalidateCalendarReturn()
+        if (sourceId != null && navController.previousBackStackEntry?.id == sourceId) {
+            navController.popBackStack()
+        } else {
+            navController.navigate("today") { popUpTo("today"); launchSingleTop = true }
+        }
+    }
 
     LaunchedEffect(currentDestination) {
-        if (currentDestination != "settings/category") {
+        if (currentDestination != null && currentDestination != "settings/category" && currentDestination != "calendar/history") {
             selectedCategoryStatsId = null
         }
     }
 
     val topBarTitle = when {
         currentDestination == "today" -> "今日旋律"
-        currentDestination == "calendar" -> "耳虫日历"
+        isCalendar -> "耳虫日历"
+        currentDestination == "history/search" -> "搜索历史耳虫"
         currentDestination == "settings" -> "设置"
         currentDestination == "settings/library" -> "音乐库管理"
         currentDestination == "settings/category" -> "类别管理"
@@ -210,9 +290,12 @@ fun AppEntry() {
         else -> topBarTitle
     }
 
+    Box(Modifier.fillMaxSize()) {
+    FrostedHistoryBackground(visible = selectedHistory != null && !historyJumpInProgress &&
+        historySheetState.targetValue != SheetValue.Hidden) {
     Scaffold(
         topBar = {
-            if (currentDestination?.startsWith("selection") != true) {
+            if (currentDestination?.startsWith("selection") != true && currentDestination != "history/search") {
                 TopAppBar(
                     title = { Text(displayTopBarTitle) },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -221,7 +304,11 @@ fun AppEntry() {
                     ),
                     navigationIcon = {
                         // 如果是设置及其子页面，显示返回箭头
-                        if (currentDestination == "settings/library" ||
+                        if (isCalendar && calendarReturnEntryId != null) {
+                            IconButton(onClick = { returnFromCalendar() }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回刚刚的列表")
+                            }
+                        } else if (currentDestination == "settings/library" ||
                             currentDestination == "settings/backup" ||
                             currentDestination == "settings/category") {
                             IconButton(onClick = {
@@ -240,8 +327,19 @@ fun AppEntry() {
                         }
                     },
                     actions = {
+                        if (currentDestination == "settings/category" && selectedCategoryStatsId != null) {
+                            IconButton(onClick = { categoryStatsSortByFrequency = !categoryStatsSortByFrequency }) {
+                                Icon(Icons.Default.SwapVert, contentDescription = if (categoryStatsSortByFrequency)
+                                    "切换为按最近出现排序" else "切换为按出现频次排序")
+                            }
+                        }
                         if (showBottomBar) {
-                            IconButton(onClick = { navController.navigateSingle("settings") }) {
+                            IconButton(onClick = { navigateManually("history/search") }) {
+                                Icon(Icons.Default.Search, contentDescription = "搜索历史耳虫")
+                            }
+                        }
+                        if (showBottomBar) {
+                            IconButton(onClick = { navigateManually("settings") }) {
                                 Icon(Icons.Default.Settings, contentDescription = "设置")
                             }
                         }
@@ -256,8 +354,8 @@ fun AppEntry() {
                 exit = slideOutVertically(targetOffsetY = { it })
             ) {
                 CustomAnimatedBottomBar(
-                    currentDestination = currentDestination,
-                    onNavigate = { route -> navController.navigateSingle(route) }
+                    currentDestination = if (isCalendar) "calendar" else currentDestination,
+                    onNavigate = { route -> navigateManually(route) }
                 )
             }
         }
@@ -284,10 +382,10 @@ fun AppEntry() {
                 }
             ) {
                 Box(modifier = Modifier.fillMaxSize().onHorizontalSwipe(
-                    onSwipeLeft = { navController.navigateSingle("calendar") }
+                    onSwipeLeft = { navigateManually("calendar") }
                 )) {
                     TodayScreen(
-                        records = records,
+                        records = recordSnapshot,
                         categories = categories,
                         onAddSong = {
                             navigateToSelection(LocalDate.now(), EDIT_MODE_ADD)
@@ -314,8 +412,9 @@ fun AppEntry() {
             }
 
             // ================== 日历页面 (Calendar) ==================
+            listOf("calendar", "calendar/history").forEach { calendarRoute ->
             composable(
-                route = "calendar",
+                route = calendarRoute,
                 enterTransition = {
                     when (initialState.destination.route) {
                         "today" -> slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(300))
@@ -330,12 +429,16 @@ fun AppEntry() {
                 }
             ) {
                 Box(modifier = Modifier.fillMaxSize().onHorizontalSwipe(
-                    onSwipeRight = { navController.navigateSingle("today") }
+                    onSwipeRight = { navigateManually("today") }
                 )) {
                     CalendarScreen(
-                        records = records,
+                        records = recordSnapshot,
                         categories = categories,
                         selectedDate = calendarSelectedDate,
+                        focusRequestId = calendarFocusRequest,
+                        onFocusRequestApplied = { calendarAppliedFocusRequest = it },
+                        onSongClick = ::openSongHistory,
+                        onModalOpened = ::invalidateCalendarReturn,
                         onDateSelected = { calendarSelectedDate = it },
                         onAddSong = { date -> navigateToSelection(date, EDIT_MODE_ADD) },
                         onReplaceSong = { date, index ->
@@ -363,6 +466,23 @@ fun AppEntry() {
                             save()
                         }
                     )
+                }
+            }
+            }
+
+            composable(
+                route = "history/search",
+                enterTransition = { slideInVertically(tween(300)) { -it } },
+                exitTransition = { ExitTransition.None },
+                popEnterTransition = { EnterTransition.None },
+                popExitTransition = {
+                    val dragOffset = historySearchDismissState.offsetY.roundToInt()
+                    slideOutVertically(tween(300)) { -it - dragOffset }
+                }
+            ) {
+                LaunchedEffect(Unit) { historySearchDismissState.reset() }
+                UpwardDismissContainer(historySearchDismissState, ::closeHistorySearch) {
+                    HistorySearchScreen(historySearchState, categories, ::openSongHistory, ::closeHistorySearch)
                 }
             }
 
@@ -434,7 +554,7 @@ fun AppEntry() {
                 ) {
                     LibrarySettingsScreen(
                         folderUris = folderUris,
-                        records = records,
+                        records = recordSnapshot,
                         onAddFolder = { uri ->
                             if (!folderUris.contains(uri)) updateFolders(
                                 folderUris + uri
@@ -442,8 +562,10 @@ fun AppEntry() {
                         },
                         onRemoveFolder = { uri -> updateFolders(folderUris - uri) },
                         onRecordsUpdated = { updatedRecords ->
-                            records.clear()
-                            records.putAll(updatedRecords)
+                            Snapshot.withMutableSnapshot {
+                                records.clear()
+                                records.putAll(updatedRecords)
+                            }
                             save()
                         }
                     )
@@ -480,7 +602,7 @@ fun AppEntry() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     DataBackupScreen(
-                        records = records,
+                        records = recordSnapshot,
                         categories = categories,
                         onImportRecords = { newRecords ->
                             // 合并数据：将导入的记录 put 到现有 map 中
@@ -504,10 +626,15 @@ fun AppEntry() {
                     )
                 },
                 exitTransition = {
-                    slideOutHorizontally(
+                    if (targetState.destination.route == "calendar/history") ExitTransition.None
+                    else slideOutHorizontally(
                         targetOffsetX = { fullWidth -> fullWidth },
                         animationSpec = tween(300)
                     )
+                },
+                popEnterTransition = {
+                    if (initialState.destination.route == "calendar/history") EnterTransition.None
+                    else slideInHorizontally(tween(300)) { it }
                 }
             ) {
                 Surface(
@@ -525,10 +652,13 @@ fun AppEntry() {
                 ) {
                     CategoryManagementScreen(
                         categories = categories,
-                        records = records,
+                        records = recordSnapshot,
                         selectedCategoryId = selectedCategoryStatsId,
-                        onSelectedCategoryIdChange = { selectedCategoryStatsId = it },
-                        onCategoriesChanged = { updateCategories(it) }
+                        onSelectedCategoryIdChange = { if (!historyJumpInProgress) selectedCategoryStatsId = it },
+                        onCategoriesChanged = { updateCategories(it) },
+                        onSongClick = ::openSongHistory,
+                        sortByFrequency = categoryStatsSortByFrequency,
+                        histories = histories
                     )
                 }
             }
@@ -596,6 +726,94 @@ fun AppEntry() {
                     )
                 }
             }
+        }
+    }
+    }
+    // This blocker remains above every destination and all chrome for the complete hand-off.
+    if (historyJumpInProgress) {
+        Box(Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+            }
+        })
+    }
+    }
+
+    if (currentDestination == "calendar/history" || historyJumpInProgress) {
+        BackHandler { returnFromCalendar() }
+    }
+    selectedHistory?.let { history ->
+        SongHistorySheet(
+            history = history,
+            categories = categories,
+            sheetState = historySheetState,
+            enabled = !historyJumpInProgress,
+            onDismiss = { if (!historyJumpInProgress) { historySongKey = null; historyCategoryEdit = null } },
+            onEditCategory = { if (!historyJumpInProgress) historyCategoryEdit = it },
+            onVisibleDatesChanged = { historyPreloadDates = it },
+            onDateSelected = { date ->
+                if (!historyJumpInProgress) {
+                    // Capture the source before suspension; only this coroutine may complete the jump.
+                    val source = navController.currentBackStackEntry
+                    val fromCalendar = source?.destination?.route == "calendar" ||
+                        source?.destination?.route == "calendar/history"
+                    historyJumpInProgress = true
+                    historyCategoryEdit = null
+                    // Register synchronously, before the next Compose frame can install its blocker.
+                    val backLock = object : OnBackPressedCallback(true) {
+                        override fun handleOnBackPressed() = Unit
+                    }
+                    backDispatcher?.addCallback(backLock)
+                    val focusRequest = calendarFocusRequest + 1
+                    if (!fromCalendar) {
+                        calendarSelectedDate = date
+                        calendarFocusRequest = focusRequest
+                        calendarReturnEntryId = source?.id
+                        navController.navigate("calendar/history") { launchSingleTop = true }
+                    }
+                    scope.launch {
+                        try {
+                            do {
+                                try {
+                                    historySheetState.hide()
+                                } catch (interrupted: CancellationException) {
+                                    // A simultaneous scrim dismissal also hides the sheet. Finish the
+                                    // same hand-off, while still respecting Activity/scope cancellation.
+                                    currentCoroutineContext().ensureActive()
+                                }
+                            } while (historySheetState.isVisible)
+                            historySongKey = null
+                            // Keep the month change visible when jumping inside the existing calendar.
+                            // A deep source prepares its new calendar while the sheet is closing.
+                            if (fromCalendar) {
+                                calendarSelectedDate = date
+                                calendarFocusRequest = focusRequest
+                            }
+                            // Wait for navigation/animation to resume before accepting another action.
+                            snapshotFlow { navController.currentBackStackEntry }
+                                .first { it?.destination?.route == "calendar" || it?.destination?.route == "calendar/history" }
+                                ?.lifecycle?.currentStateFlow?.first { it == Lifecycle.State.RESUMED }
+                            snapshotFlow { calendarAppliedFocusRequest }.first { it == focusRequest }
+                        } finally {
+                            backLock.remove()
+                            historyJumpInProgress = false
+                        }
+                    }
+                }
+            }
+        )
+        historyCategoryEdit?.let { target ->
+            CategorySelectionDialog(
+                categories = categories,
+                currentCategoryId = target.fromCategoryId,
+                title = if (target.date == null) "修改使用此类别的全部记录" else "修改 ${target.date} 的类别",
+                onCategorySelected = { categoryId ->
+                    records.putAll(recategorizeSongHistory(records, history.key, target, categoryId))
+                    save()
+                    historyCategoryEdit = null
+                },
+                onDismissRequest = { historyCategoryEdit = null }
+            )
         }
     }
 }

@@ -75,11 +75,14 @@ import com.example.earwormdiary.data.model.Category
 import com.example.earwormdiary.data.model.DailyRecord
 import com.example.earwormdiary.utils.CalendarImageExporter
 import com.example.earwormdiary.utils.buildMusicIndex
+import com.example.earwormdiary.utils.repairRecordIndex
 import java.net.URLDecoder
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsMenuScreen(
@@ -193,57 +196,8 @@ fun LibrarySettingsScreen(
         isScanning = true
         scope.launch {
             val scannedSongs = buildMusicIndex(context, folderUris)
-            val localSongGroups = scannedSongs.groupBy { it.title }
-
-            var fixCount = 0
-            val newRecords = records.toMutableMap()
-            val currentWarnings = mutableListOf<String>()
-
-            records.forEach { (date, record) ->
-                var recordChanged = false
-                val updatedEntries = record.entries.mapIndexed { index, entry ->
-                    val currentSong = entry.song
-                    val needsUpgrade = currentSong.isText || currentSong.uri.toString().startsWith("http")
-                    if (!needsUpgrade) {
-                        entry
-                    } else {
-                        val matches = localSongGroups[currentSong.title]
-                        if (matches.isNullOrEmpty()) {
-                            entry
-                        } else {
-                            val replacement = if (matches.size == 1) {
-                                matches[0]
-                            } else {
-                                val artistMatch = matches.find {
-                                    it.artist.equals(currentSong.artist, ignoreCase = true) ||
-                                        (
-                                            currentSong.artist.isNotBlank() &&
-                                                it.artist.contains(currentSong.artist, ignoreCase = true)
-                                            )
-                                }
-
-                                artistMatch ?: matches[0].also { fallback ->
-                                    val typeStr = if (currentSong.isText) "纯文字" else "网络歌曲"
-                                    currentWarnings.add(
-                                        "日期 $date 第 ${index + 1} 首《${currentSong.title}》($typeStr) 匹配到多个本地文件，已默认关联到 ${fallback.artist}"
-                                    )
-                                }
-                            }
-
-                            if (replacement != currentSong) {
-                                recordChanged = true
-                                fixCount++
-                                entry.copy(song = replacement)
-                            } else {
-                                entry
-                            }
-                        }
-                    }
-                }
-
-                if (recordChanged) {
-                    newRecords[date] = record.copy(entries = updatedEntries)
-                }
+            val (newRecords, fixCount, currentWarnings) = withContext(Dispatchers.Default) {
+                repairRecordIndex(records, scannedSongs)
             }
 
             scanResultMsg = "扫描完成，共索引 ${scannedSongs.size} 首歌，自动修复 $fixCount 条记录。"
@@ -422,10 +376,10 @@ fun DataBackupScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val sortedDates = records.keys.sorted()
+    val sortedDates = remember(records) { records.keys.sorted() }
     val earliestDate = sortedDates.firstOrNull()
     val latestDate = sortedDates.lastOrNull()
-    val availableYears = sortedDates.map { it.year }.distinct().sortedDescending()
+    val availableYears = remember(sortedDates) { sortedDates.map { it.year }.distinct().sortedDescending() }
     val quickYears = if (availableYears.size > 3) availableYears.take(3) else availableYears
     val latestMonth = latestDate?.let { YearMonth.from(it) } ?: YearMonth.now()
 
@@ -456,7 +410,7 @@ fun DataBackupScreen(
         JsonExportMode.CUSTOM -> customStartDate to customEndDate
     }
 
-    val filteredRecords = run {
+    val filteredRecords = remember(records, jsonExportMode, jsonRange) {
         val (startDate, endDate) = jsonRange
         when (jsonExportMode) {
             JsonExportMode.ALL -> records.toSortedMap()
@@ -523,13 +477,17 @@ fun DataBackupScreen(
     ) { uri ->
         val request = pendingJsonExport
         if (uri != null && request != null) {
-            val exported = RecordStorage.exportDataToUri(context, uri, request.records, categories)
-            val message = if (exported) {
-                "JSON 导出成功，共 ${request.records.size} 条记录。"
-            } else {
-                "JSON 导出失败。"
+            scope.launch {
+                val exported = withContext(Dispatchers.IO) {
+                    RecordStorage.exportDataToUri(context, uri, request.records, categories)
+                }
+                val message = if (exported) {
+                    "JSON 导出成功，共 ${request.records.size} 条记录。"
+                } else {
+                    "JSON 导出失败。"
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
         pendingJsonExport = null
     }

@@ -35,13 +35,14 @@ fun CategorySelectionDialog(
     categories: List<Category>,
     currentCategoryId: String?,
     onCategorySelected: (String?) -> Unit,
-    onDismissRequest: () -> Unit
+    onDismissRequest: () -> Unit,
+    title: String = "设置类别"
 ) {
     val availableCategories = categories.filterNot { it.archived }
 
     AlertDialog(
         onDismissRequest = onDismissRequest,
-        title = { Text("设置类别") },
+        title = { Text(title) },
         text = {
             if (availableCategories.isEmpty()) {
                 Text("暂无可用类别，请先添加至少一个未归档类别。")

@@ -49,11 +49,11 @@ data class LocalSong(
             )
         }
 
-        fun createText(text: String): LocalSong {
+        fun createText(text: String, artist: String = "无"): LocalSong {
             return LocalSong(
                 id = text.hashCode().toLong(),
                 title = text,
-                artist = "无",
+                artist = artist.ifBlank { "无" },
                 albumId = -1L,
                 uri = "app://text".toUri(),
                 albumArtUri = Uri.EMPTY
@@ -134,3 +134,10 @@ data class Category(
     val name: String,
     val archived: Boolean = false
 )
+
+/** A view-only category. Never persisted or offered by the category picker. */
+const val UNCATEGORIZED_CATEGORY_ID = "app:uncategorized"
+val UncategorizedCategory = Category(UNCATEGORIZED_CATEGORY_ID, "未分类")
+
+fun RecordEntry.isUncategorized(categoryIds: Set<String>): Boolean =
+    !song.isNone && categoryId !in categoryIds
