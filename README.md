@@ -15,7 +15,7 @@
 
 你是否也有过这样的时刻：清晨醒来，脑海中莫名循环着一段旋律；或是在某个普通的瞬间，突然被一首歌击中？
 
-**耳虫日记** 是一款专注于记录“耳虫现象”（Earworm）的 Android 应用。它把每天浮现在脑海里的旋律整理成可回看、可分类、可导出的音乐日历，让零散的听觉记忆沉淀为长期可追踪的个人记录。
+**耳虫日记** 是一款专注于记录“耳虫现象”（Earworm）的 Android 应用。它把每天浮现在脑海里的旋律整理成可回看、可分类、可导出的音乐日历，也能追踪同一首歌反复出现的日子，让零散的听觉记忆沉淀为个人音乐日志。
 
 ---
 
@@ -23,19 +23,22 @@
 
 <table align="center">
   <tr>
-    <td align="center" width="33%">
-      <img src="images/todayscreen.jpg" width="220" alt="今日旋律">
+    <td align="center" width="25%">
+      <img src="images/todayscreen.jpg" width="166" alt="今日旋律">
     </td>
-    <td align="center" width="33%">
-      <img src="images/calendar.jpg" width="220" alt="耳虫日历">
+    <td align="center" width="25%">
+      <img src="images/calendar.jpg" width="166" alt="耳虫日历">
     </td>
-    <td align="center" width="33%">
-      <img src="images/search.jpg" width="220" alt="选择记录">
+    <td align="center" width="25%">
+      <img src="images/earworm-card.jpg" width="166" alt="耳虫卡片">
+    </td>
+    <td align="center" width="25%">
+      <img src="images/search.jpg" width="166" alt="选择记录">
     </td>
   </tr>
   <tr>
     <td align="center">
-      <b>🎵 今日记录</b><br>
+      <b>🎵 今日旋律</b><br>
       <sub>支持单日记录 1 到 3 首歌，并为每首歌分别设置类别，适合记录同一天的多重耳虫。</sub>
     </td>
     <td align="center">
@@ -43,19 +46,26 @@
       <sub>用专辑封面重建月历视图，按日期回看当日记录与分类信息。</sub>
     </td>
     <td align="center">
-      <b>🔍 混合搜索</b><br>
-      <sub>本地媒体库优先，未命中时再使用网易云音乐或 QQ 音乐搜索兜底。</sub>
+      <b>🎴 耳虫卡片</b><br>
+      <sub>沿时间线查看一首歌的出现日期与类别，点击日期回到日历，也可直接调整历史分类。</sub>
+    </td>
+    <td align="center">
+      <b>🔎 混合搜索</b><br>
+      <sub>优先检索本地音乐，也可通过网易云音乐、QQ 音乐或纯文本补全记录。</sub>
     </td>
   </tr>
   <tr>
-    <td align="center" width="33%">
-      <img src="images/settings-export.jpg" width="220" alt="导出设置">
+    <td align="center" width="25%">
+      <img src="images/settings-export.jpg" width="166" alt="导出设置">
     </td>
-    <td align="center" width="33%">
-      <img src="images/category-management.jpg" width="220" alt="类别管理">
+    <td align="center" width="25%">
+      <img src="images/category-management.jpg" width="166" alt="类别管理">
     </td>
-    <td align="center" width="33%">
-      <img src="images/category-stats.jpg" width="220" alt="类别统计">
+    <td align="center" width="25%">
+      <img src="images/category-stats.jpg" width="166" alt="类别统计">
+    </td>
+    <td align="center" width="25%">
+      <img src="images/earworm-history.jpg" width="166" alt="历史耳虫">
     </td>
   </tr>
   <tr>
@@ -69,7 +79,11 @@
     </td>
     <td align="center">
       <b>📊 类别统计</b><br>
-      <sub>从类别直接查看命中条数和历史歌曲记录，快速回看某一类音乐偏好。</sub>
+      <sub>查看类别中的歌曲数量与出现次数，支持按最近出现或出现频次排序。</sub>
+    </td>
+    <td align="center">
+      <b>🕰️ 历史耳虫</b><br>
+      <sub>按歌名或歌手离线检索已有记录，支持拼音与假名罗马字，回看最近出现日期和累计次数。</sub>
     </td>
   </tr>
 </table>
@@ -84,7 +98,7 @@
 - 已有记录可继续追加歌曲，也可以按单首进行更换、删除或整体替换。
 - 每首歌都可以独立设置类别，便于后续统计和归档。
 
-### 🔍 本地优先的混合检索
+### 🔎 本地优先的混合检索
 
 - 优先扫描本地音频文件并解析封面、标题、歌手等信息。
 - 当本地库未命中时，可继续使用网易云音乐或 QQ 音乐搜索补全记录，也可直接输入歌曲 ID 精准匹配。
@@ -97,12 +111,33 @@
 - 支持按年/月快速跳转，并点击具体日期查看详细记录。
 - 当天若记录多首歌，会在视觉上进行拆分展示，而不是压缩成单条文本。
 
+### 🕰️ 历史耳虫检索
+
+- 从今日或日历页进入历史搜索，按歌名、歌手查找已有记录，全程离线可用。
+- 支持中文拼音及首字母、日文假名罗马字检索，也可用空格组合多个关键词。
+- 同一首歌的历史记录合并展示，显示最近出现日期、累计出现次数及使用过的类别；次数按不同日期统计。
+- 从搜索结果查看耳虫卡片、跳转日历后，可返回原列表，保留搜索词和滚动位置。
+
+### 🎴 耳虫卡片与时间线
+
+- 点击日历、历史搜索或类别统计中的歌曲卡片，展开这首歌的历史面板。
+- 按时间线列出出现日期及当天类别，点击日期即可回到日历中的对应记录。
+- 点击顶部类别标签，可批量调整这首歌使用该类别的历史记录；也可单独修改某一天的类别。
+
 ### 🗂️ 类别管理、归档与统计
 
 - 支持自定义类别，并为每条歌曲记录单独打标签。
 - 类别可排序、编辑、删除，也支持归档不再继续使用的类别。
 - 归档后的类别不会破坏历史数据，仍可继续查看该类别下的全部歌曲记录。
-- 可从类别页进入统计视图，查看某个类别累计命中的歌曲条目。
+- 可从类别页进入统计视图，查看歌曲数量、累计出现次数，并切换按最近出现或出现频次排序。
+- 未分类记录集中展示，便于查漏补标；点击统计中的歌曲可继续查看完整时间线。
+
+### 🎨 随封面变化的沉浸背景
+
+- 以今日歌曲的专辑封面生成高斯模糊渐变背景，多首歌曲时融合各自的封面色彩。
+- 今日、日历、搜索及设置等页面共用同一背景，滑动切换时保持视觉连续，底栏与系统栏同步协调。
+- 日历区块与歌曲卡片采用深色半透明底和细描边，卡片之间的留白透出封面背景，文字保持清晰。
+- 弹窗与历史面板使用更实的深色表面；没有今日记录时，回落为统一的深色背景。
 
 ### 📤 数据导入导出
 
@@ -133,7 +168,7 @@
 - **图片加载**: [Coil](https://coil-kt.github.io/coil/)
 - **文件导出/导入**: Android `DocumentFile` / SAF
 - **数据持久化**: 本地 JSON 文件存储
-- **音乐搜索补全**: 网易云音乐 API
+- **音乐搜索补全**: 网易云音乐 API / QQ 音乐 API
 
 ---
 
