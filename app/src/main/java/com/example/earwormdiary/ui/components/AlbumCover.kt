@@ -138,9 +138,7 @@ fun AlbumCover(
     }
 
     if (song.isText) {
-        val colorHash = song.title.hashCode()
-        val color1 = Color(0xFF80DEEA.toInt() + (colorHash % 0x002222))
-        val color2 = Color(0xFFFFF59D.toInt() - (colorHash % 0x001111))
+        val (color1, color2) = textCoverColors(song.title)
         val displayText = if (compactTextCover) {
             firstDisplayCharacter(song.title)
         } else {
@@ -209,6 +207,12 @@ fun AlbumCover(
             }
         }
     }
+}
+
+internal fun textCoverColors(title: String): Pair<Color, Color> {
+    val hash = title.hashCode()
+    return Color(0xFF80DEEA.toInt() + (hash % 0x002222)) to
+        Color(0xFFFFF59D.toInt() - (hash % 0x001111))
 }
 
 private fun firstDisplayCharacter(text: String): String {

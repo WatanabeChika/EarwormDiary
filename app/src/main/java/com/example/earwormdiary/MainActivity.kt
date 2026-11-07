@@ -13,7 +13,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -44,8 +48,8 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource.Companion.UserInput
@@ -79,6 +83,10 @@ import com.example.earwormdiary.ui.components.SongHistorySheet
 import com.example.earwormdiary.ui.components.preloadCalendarArtwork
 import com.example.earwormdiary.ui.components.CategorySelectionDialog
 import com.example.earwormdiary.ui.components.FrostedHistoryBackground
+import com.example.earwormdiary.ui.components.TodayArtworkBackground
+import com.example.earwormdiary.ui.components.TodayArtworkStyle
+import com.example.earwormdiary.ui.components.TodayArtworkSystemBars
+import com.example.earwormdiary.ui.components.rememberTodayArtwork
 import com.example.earwormdiary.ui.components.UpwardDismissContainer
 import com.example.earwormdiary.ui.components.UpwardDismissState
 import com.example.earwormdiary.ui.screens.HistorySearchScreen
@@ -90,6 +98,7 @@ import com.example.earwormdiary.ui.screens.LibrarySettingsScreen
 import com.example.earwormdiary.ui.screens.SettingsMenuScreen
 import com.example.earwormdiary.ui.screens.SongSelectionView
 import com.example.earwormdiary.ui.screens.TodayScreen
+import com.example.earwormdiary.ui.theme.DiaryArtworkTheme
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.absoluteValue
@@ -118,16 +127,19 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
-                AppEntry()
-            }
+            AppEntry()
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppEntry() {
+    DiaryArtworkTheme { DiaryAppContent() }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DiaryAppContent() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val navController = rememberNavController()
     val diary = remember { DiaryState() }
@@ -220,6 +232,9 @@ fun AppEntry() {
 
     val isCalendar = currentDestination == "calendar" || currentDestination == "calendar/history"
     val showBottomBar = currentDestination == "today" || isCalendar
+    val todayRecord = records[LocalDate.now()]
+    val todayArtwork = rememberTodayArtwork(todayRecord)
+    TodayArtworkSystemBars(artwork = todayArtwork, enabled = true)
 
     fun invalidateCalendarReturn() {
         calendarReturnEntryId = null
@@ -293,14 +308,19 @@ fun AppEntry() {
     Box(Modifier.fillMaxSize()) {
     FrostedHistoryBackground(visible = selectedHistory != null && !historyJumpInProgress &&
         historySheetState.targetValue != SheetValue.Hidden) {
+    // One stationary backdrop spans every destination and the navigation chrome.
+    TodayArtworkBackground(artwork = todayArtwork, modifier = Modifier.fillMaxSize())
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             if (currentDestination?.startsWith("selection") != true && currentDestination != "history/search") {
                 TopAppBar(
                     title = { Text(displayTopBarTitle) },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.primary
+                        containerColor = Color.Transparent,
+                        titleContentColor = MaterialTheme.colorScheme.onBackground,
+                        navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                        actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     ),
                     navigationIcon = {
                         // 如果是设置及其子页面，显示返回箭头
@@ -355,6 +375,7 @@ fun AppEntry() {
             ) {
                 CustomAnimatedBottomBar(
                     currentDestination = if (isCalendar) "calendar" else currentDestination,
+                    immersive = true,
                     onNavigate = { route -> navigateManually(route) }
                 )
             }
@@ -371,13 +392,13 @@ fun AppEntry() {
                 enterTransition = {
                     when (initialState.destination.route) {
                         "calendar" -> slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(300))
-                        else -> EnterTransition.None
+                        else -> fadeIn(spring())
                     }
                 },
                 exitTransition = {
                     when (targetState.destination.route) {
                         "calendar" -> slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(300))
-                        else -> ExitTransition.None
+                        else -> fadeOut(spring())
                     }
                 }
             ) {
@@ -418,13 +439,13 @@ fun AppEntry() {
                 enterTransition = {
                     when (initialState.destination.route) {
                         "today" -> slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(300))
-                        else -> EnterTransition.None
+                        else -> if (calendarRoute == "calendar/history") EnterTransition.None else fadeIn(spring())
                     }
                 },
                 exitTransition = {
                     when (targetState.destination.route) {
                         "today" -> slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(300))
-                        else -> ExitTransition.None
+                        else -> fadeOut(spring())
                     }
                 }
             ) {
@@ -495,7 +516,7 @@ fun AppEntry() {
                 exitTransition = {
                     val targetRoute = targetState.destination.route
                     if (targetRoute?.startsWith("settings/") == true) {
-                        ExitTransition.None
+                        fadeOut(spring())
                     } else {
                         slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(300))
                     }
@@ -503,7 +524,7 @@ fun AppEntry() {
                 popEnterTransition = {
                     val initialRoute = initialState.destination.route
                     if (initialRoute?.startsWith("settings/") == true) {
-                        EnterTransition.None
+                        fadeIn(spring())
                     } else {
                         slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(300))
                     }
@@ -542,7 +563,6 @@ fun AppEntry() {
                 Surface(
                     modifier = Modifier
                         .fillMaxSize()
-                        .shadow(elevation = 16.dp)
                         .onHorizontalSwipe(onSwipeRight = {
                             if (selectedCategoryStatsId != null) {
                                 selectedCategoryStatsId = null
@@ -591,7 +611,6 @@ fun AppEntry() {
                 Surface(
                     modifier = Modifier
                         .fillMaxSize()
-                        .shadow(elevation = 16.dp)
                         .onHorizontalSwipe(onSwipeRight = {
                             if (selectedCategoryStatsId != null) {
                                 selectedCategoryStatsId = null
@@ -640,7 +659,6 @@ fun AppEntry() {
                 Surface(
                     modifier = Modifier
                         .fillMaxSize()
-                        .shadow(elevation = 16.dp)
                         .onHorizontalSwipe(onSwipeRight = {
                             if (selectedCategoryStatsId != null) {
                                 selectedCategoryStatsId = null
@@ -821,6 +839,7 @@ fun AppEntry() {
 @Composable
 fun CustomAnimatedBottomBar(
     currentDestination: String?,
+    immersive: Boolean = false,
     onNavigate: (String) -> Unit
 ) {
     val selectedIndex = if (currentDestination == "calendar") 1 else 0
@@ -830,12 +849,13 @@ fun CustomAnimatedBottomBar(
     )
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 3.dp
+        color = if (immersive) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = if (immersive) 0.dp else 3.dp
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .height(80.dp)
         ) {
             val targetBias = if (selectedIndex == 0) -1f else 1f
@@ -857,7 +877,7 @@ fun CustomAnimatedBottomBar(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            color = if (immersive) TodayArtworkStyle.selected else MaterialTheme.colorScheme.secondaryContainer,
                             shape = MaterialTheme.shapes.extraLarge
                         )
                 )
@@ -866,7 +886,9 @@ fun CustomAnimatedBottomBar(
             Row(modifier = Modifier.fillMaxSize()) {
                 items.forEachIndexed { index, (route, label, icon) ->
                     val isSelected = selectedIndex == index
-                    val contentColor = if (isSelected)
+                    val contentColor = if (immersive) {
+                        if (isSelected) TodayArtworkStyle.foreground else TodayArtworkStyle.secondary
+                    } else if (isSelected)
                         MaterialTheme.colorScheme.onSecondaryContainer
                     else
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -1048,7 +1070,7 @@ fun PullToDismissContainer(
             .nestedScroll(nestedScrollConnection)
             .then(releaseListenerModifier)
             .offset { IntOffset(0, animatedOffset.roundToInt()) }
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.background)
     ) {
         content()
     }

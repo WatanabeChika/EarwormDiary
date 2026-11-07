@@ -1,5 +1,6 @@
 package com.example.earwormdiary.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,8 +12,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -56,6 +59,7 @@ import com.example.earwormdiary.data.model.DailyRecord
 import com.example.earwormdiary.ui.components.CategorySelectionDialog
 import com.example.earwormdiary.ui.components.DailyRecordCover
 import com.example.earwormdiary.ui.components.SegmentedCategoryStrip
+import com.example.earwormdiary.ui.components.TodayArtworkStyle
 import java.lang.Character.UnicodeBlock
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -162,6 +166,7 @@ fun TodayDetailView(
     onCategoryClick: (Int) -> Unit
 ) {
     val dateText = record.date.format(DateTimeFormatter.ofPattern("M月d日"))
+    val immersive = record.entries.any { !it.song.isNone }
     val titleStyle = when (record.songCount) {
         1 -> MaterialTheme.typography.headlineSmall
         2 -> MaterialTheme.typography.titleLarge
@@ -182,7 +187,7 @@ fun TodayDetailView(
     ) {
         SelectionContainer {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
@@ -191,17 +196,19 @@ fun TodayDetailView(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp
                     ),
-                    color = MaterialTheme.colorScheme.primary
+                    color = if (immersive) TodayArtworkStyle.secondary else MaterialTheme.colorScheme.primary
                 )
 
                 Spacer(modifier = Modifier.height(20.dp))
 
                 Card(
                     modifier = Modifier
+                        .widthIn(max = 440.dp)
                         .fillMaxWidth(0.8f)
                         .aspectRatio(1f),
                     elevation = CardDefaults.cardElevation(12.dp),
-                    shape = MaterialTheme.shapes.large
+                    shape = MaterialTheme.shapes.large,
+                    border = if (immersive) BorderStroke(1.dp, TodayArtworkStyle.border) else null
                 ) {
                     DailyRecordCover(record = record, modifier = Modifier.fillMaxSize())
                 }
@@ -215,6 +222,7 @@ fun TodayDetailView(
                         artist = entry.song.artist,
                         titleStyle = titleStyle,
                         artistStyle = artistStyle,
+                        immersive = immersive,
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
@@ -228,6 +236,7 @@ fun TodayDetailView(
                                 artist = entry.song.artist,
                                 titleStyle = titleStyle,
                                 artistStyle = artistStyle,
+                                immersive = immersive,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -252,6 +261,7 @@ fun TodayDetailView(
 
         Row(
             modifier = Modifier
+                .widthIn(max = 600.dp)
                 .fillMaxWidth()
                 .padding(bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -261,9 +271,10 @@ fun TodayDetailView(
                 icon = Icons.Default.Delete,
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError
+                    containerColor = if (immersive) TodayArtworkStyle.glass else MaterialTheme.colorScheme.error,
+                    contentColor = if (immersive) TodayArtworkStyle.destructive else MaterialTheme.colorScheme.onError
                 ),
+                border = if (immersive) BorderStroke(1.dp, TodayArtworkStyle.border) else null,
                 onClick = onDeleteClick
             )
 
@@ -271,6 +282,10 @@ fun TodayDetailView(
                 text = "更换",
                 icon = Icons.Default.Edit,
                 modifier = Modifier.weight(1f),
+                colors = if (immersive) ButtonDefaults.buttonColors(
+                    containerColor = TodayArtworkStyle.foreground,
+                    contentColor = TodayArtworkStyle.base
+                ) else ButtonDefaults.buttonColors(),
                 onClick = onReplaceClick
             )
 
@@ -280,9 +295,10 @@ fun TodayDetailView(
                     icon = Icons.Default.Add,
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        containerColor = if (immersive) TodayArtworkStyle.glass else MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = if (immersive) TodayArtworkStyle.foreground else MaterialTheme.colorScheme.onSecondaryContainer
                     ),
+                    border = if (immersive) BorderStroke(1.dp, TodayArtworkStyle.border) else null,
                     onClick = onAddClick
                 )
             }
@@ -337,6 +353,7 @@ private fun SongTextBlock(
     artist: String,
     titleStyle: TextStyle,
     artistStyle: TextStyle,
+    immersive: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -348,6 +365,7 @@ private fun SongTextBlock(
             style = titleStyle,
             textAlign = TextAlign.Center,
             fontWeight = FontWeight.Bold,
+            color = if (immersive) TodayArtworkStyle.foreground else MaterialTheme.colorScheme.onSurface,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis
         )
@@ -357,7 +375,7 @@ private fun SongTextBlock(
         Text(
             text = artist,
             style = artistStyle,
-            color = MaterialTheme.colorScheme.secondary,
+            color = if (immersive) TodayArtworkStyle.secondary else MaterialTheme.colorScheme.secondary,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
@@ -371,12 +389,14 @@ private fun ActionButton(
     icon: ImageVector,
     modifier: Modifier = Modifier,
     colors: androidx.compose.material3.ButtonColors = ButtonDefaults.buttonColors(),
+    border: BorderStroke? = null,
     onClick: () -> Unit
 ) {
     Button(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.heightIn(min = 48.dp),
         colors = colors,
+        border = border,
         contentPadding = PaddingValues(0.dp)
     ) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
