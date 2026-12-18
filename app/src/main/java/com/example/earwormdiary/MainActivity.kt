@@ -693,10 +693,10 @@ private fun DiaryAppContent() {
                     slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Up, tween(350))
                 },
                 exitTransition = {
-                    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Down, tween(350))
+                    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Down, tween(240))
                 },
                 popExitTransition = {
-                    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Down, tween(350))
+                    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Down, tween(240))
                 }
             ) { backStackEntry ->
                 val dateString = backStackEntry.arguments?.getString("date") ?: LocalDate.now().toString()

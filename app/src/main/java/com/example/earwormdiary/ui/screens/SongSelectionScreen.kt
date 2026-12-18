@@ -10,12 +10,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -30,36 +30,43 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.earwormdiary.data.model.LocalSong
 import com.example.earwormdiary.data.model.RemoteSongSource
+import com.example.earwormdiary.data.model.SongSearchMode
+import com.example.earwormdiary.data.model.SongSearchResult
 import com.example.earwormdiary.data.network.NeteaseApi
 import com.example.earwormdiary.data.network.QqMusicApi
 import com.example.earwormdiary.ui.components.AlbumCover
+import com.example.earwormdiary.utils.LocalLyricIndex
 import com.example.earwormdiary.utils.loadMusicFromCache
+import com.example.earwormdiary.utils.scanLocalLyricFiles
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 private const val ONLINE_RESULT_LIMIT = 20
 
-private enum class OnlineSearchProvider(
+internal enum class OnlineSearchProvider(
     val label: String,
     val loadingLabel: String,
     val idHint: String
@@ -76,8 +83,20 @@ private enum class OnlineSearchProvider(
     )
 }
 
+internal fun resolveSearchProvider(
+    query: String,
+    localResultCount: Int?,
+    requested: OnlineSearchProvider?,
+    preferred: OnlineSearchProvider
+): OnlineSearchProvider? = when {
+    query.isBlank() || localResultCount == null -> null
+    requested != null -> requested
+    localResultCount == 0 -> preferred
+    else -> null
+}
+
 private data class NetworkSearchResult(
-    val songs: List<LocalSong>,
+    val songs: List<SongSearchResult>,
     val idMatchedKeys: Set<String>
 )
 
@@ -91,83 +110,108 @@ fun SongSelectionView(
     onCancel: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    var allSongs by remember { mutableStateOf<List<LocalSong>>(emptyList()) }
-    var filteredSongs by remember { mutableStateOf<List<LocalSong>>(emptyList()) }
-
-    var networkSongs by remember { mutableStateOf<List<LocalSong>>(emptyList()) }
-    var isSearchingNetwork by remember { mutableStateOf(false) }
-    var hasSearchedNetwork by remember { mutableStateOf(false) }
-    var idMatchedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var selectedProvider by remember { mutableStateOf<OnlineSearchProvider?>(null) }
-
     var searchQuery by remember { mutableStateOf("") }
-    var isLoading by remember { mutableStateOf(true) }
+    var searchMode by remember { mutableStateOf(SongSearchMode.SONG) }
+    val query = searchQuery.trim()
+    val mode = searchMode
+    val focusManager = LocalFocusManager.current
+    var details by remember(query, mode, folderUris) { mutableStateOf<SongSearchResult?>(null) }
+    fun openDetails(result: SongSearchResult) {
+        focusManager.clearFocus()
+        details = result
+    }
     val excludedSongKeys = remember(excludedSongs) { excludedSongs.map(::songSelectionKey).toSet() }
+    var allSongs by remember(folderUris) { mutableStateOf<List<LocalSong>?>(null) }
+    var lyricIndex by remember(folderUris) { mutableStateOf<LocalLyricIndex?>(null) }
 
-    LaunchedEffect(Unit) {
-        isLoading = true
-        try {
-            allSongs = loadMusicFromCache(context)
-        } catch (exception: Exception) {
-            exception.printStackTrace()
-        } finally {
-            isLoading = false
-        }
+    LaunchedEffect(folderUris) {
+        allSongs = loadMusicFromCache(context)
     }
 
-    LaunchedEffect(searchQuery, allSongs, excludedSongKeys) {
-        hasSearchedNetwork = false
-        networkSongs = emptyList()
-        idMatchedKeys = emptySet()
-        selectedProvider = null
+    // 输入变化只重查索引。扫描被取消时保留未加载状态，下次进入歌词模式会重新扫描。
+    val songs = allSongs
+    val needsLyrics = mode == SongSearchMode.LYRIC && query.isNotEmpty()
+    // 在输入第一句歌词时可直接复用已经开始的本地扫描，清空或改词不重启扫描。
+    LaunchedEffect(folderUris, songs, mode) {
+        if (mode != SongSearchMode.LYRIC || songs == null || lyricIndex != null) return@LaunchedEffect
+        lyricIndex = scanLocalLyricFiles(context, folderUris, songs)
+    }
+    details?.let { result ->
+        LyricMatchSheet(result, query, lyricIndex, onDismiss = { details = null })
+    }
 
-        filteredSongs = withContext(Dispatchers.Default) {
-            if (searchQuery.isBlank()) {
-                allSongs.filterNot { excludedSongKeys.contains(songSelectionKey(it)) }
-            } else {
-                allSongs.filter {
-                    !excludedSongKeys.contains(songSelectionKey(it)) && (
-                        it.title.contains(searchQuery, ignoreCase = true) ||
-                            it.artist.contains(searchQuery, ignoreCase = true)
-                    )
+    // null 表示本轮本地检索尚未完成，只有完成后的空列表才允许自动联网。
+    val index = if (needsLyrics) lyricIndex else null
+    var localResults by remember(query, mode, songs, excludedSongKeys) {
+        mutableStateOf<List<SongSearchResult>?>(null)
+    }
+    LaunchedEffect(query, mode, songs, index, excludedSongKeys) {
+        if (songs == null || (needsLyrics && index == null)) return@LaunchedEffect
+        localResults = withContext(Dispatchers.Default) {
+            if (index != null) {
+                val byUri = songs.associateBy { it.uri.toString() }
+                val searchContext = currentCoroutineContext()
+                index.search(query) { searchContext.ensureActive() }.mapNotNull { match ->
+                    val song = byUri[match.trackKey] ?: return@mapNotNull null
+                    if (songSelectionKey(song) in excludedSongKeys) return@mapNotNull null
+                    SongSearchResult(song, match.snippet.text, match.snippet.matchedRanges)
                 }
+            } else if (mode == SongSearchMode.SONG) {
+                songs.filter {
+                    songSelectionKey(it) !in excludedSongKeys && (query.isEmpty() ||
+                        it.title.contains(query, ignoreCase = true) ||
+                        it.artist.contains(query, ignoreCase = true))
+                }.map(::SongSearchResult)
+            } else {
+                emptyList()
             }
         }
     }
 
-    fun performNetworkSearch(provider: OnlineSearchProvider) {
-        val query = searchQuery.trim()
-        if (query.isBlank()) return
+    var preferredProvider by remember { mutableStateOf(OnlineSearchProvider.NETEASE) }
+    var requestedProvider by remember(query, mode, folderUris, excludedSongKeys) {
+        mutableStateOf<OnlineSearchProvider?>(null)
+    }
+    fun selectProvider(provider: OnlineSearchProvider) {
+        preferredProvider = provider
+        requestedProvider = provider
+    }
 
-        isSearchingNetwork = true
-        idMatchedKeys = emptySet()
-        selectedProvider = provider
-
-        scope.launch {
-            val result = when (provider) {
-                OnlineSearchProvider.NETEASE -> searchNetease(query)
-                OnlineSearchProvider.QQ_MUSIC -> searchQqMusic(query)
+    val localSongs = localResults
+    val selectedProvider = resolveSearchProvider(query, localSongs?.size, requestedProvider, preferredProvider)
+    var networkResult by remember(query, mode, selectedProvider, excludedSongKeys) {
+        mutableStateOf<NetworkSearchResult?>(null)
+    }
+    LaunchedEffect(query, mode, selectedProvider, excludedSongKeys) {
+        if (selectedProvider == null) return@LaunchedEffect
+        try {
+            val result = when (selectedProvider) {
+                OnlineSearchProvider.NETEASE -> searchNetease(query, mode)
+                OnlineSearchProvider.QQ_MUSIC -> searchQqMusic(query, mode)
             }
-
+            currentCoroutineContext().ensureActive()
             val visibleSongs = result.songs
-                .filterNot { excludedSongKeys.contains(songSelectionKey(it)) }
+                .filterNot { songSelectionKey(it.song) in excludedSongKeys }
                 .take(ONLINE_RESULT_LIMIT)
             val visibleMatchKeys = visibleSongs
-                .map(::networkSongKey)
+                .map { networkSongKey(it.song) }
                 .filter(result.idMatchedKeys::contains)
                 .toSet()
-
-            networkSongs = visibleSongs
-            idMatchedKeys = visibleMatchKeys
-            isSearchingNetwork = false
-            hasSearchedNetwork = true
-
+            networkResult = NetworkSearchResult(visibleSongs, visibleMatchKeys)
             if (visibleSongs.isEmpty()) {
-                Toast.makeText(context, "未找到相关网络歌曲", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "没有找到相关网络歌曲", Toast.LENGTH_SHORT).show()
             }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (exception: Exception) {
+            exception.printStackTrace()
+            networkResult = NetworkSearchResult(emptyList(), emptySet())
         }
+    }
+    val online = networkResult
+    val listState = rememberLazyListState()
+    LaunchedEffect(query, mode) {
+        listState.scrollToItem(0)
     }
 
     Column(
@@ -194,20 +238,44 @@ fun SongSelectionView(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            label = { Text("搜索歌曲") },
+            placeholder = { Text(if (searchMode == SongSearchMode.LYRIC) "输入记忆中的歌词片段" else "搜索歌名、歌手") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             shape = RoundedCornerShape(12.dp)
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SongSearchMode.entries.forEach { mode ->
+                val selected = searchMode == mode
+                Surface(
+                    onClick = { searchMode = mode },
+                    color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = if (mode == SongSearchMode.SONG) "歌名/歌手" else "歌词",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 12.dp)
+                    )
+                }
+            }
+        }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            if (isLoading) {
+            if (songs == null) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             } else {
                 LazyColumn(
+                    state = listState,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
@@ -220,7 +288,7 @@ fun SongSelectionView(
                         }
                     }
 
-                    if (searchQuery.isNotBlank()) {
+                    if (searchQuery.isNotBlank() && searchMode == SongSearchMode.SONG) {
                         item(key = "special_text_${searchQuery}") {
                             val textSong = LocalSong.createText(searchQuery)
                             if (!excludedSongKeys.contains(songSelectionKey(textSong))) {
@@ -232,35 +300,63 @@ fun SongSelectionView(
                         }
                     }
 
-                    if (filteredSongs.isNotEmpty()) {
+                    if (!localSongs.isNullOrEmpty()) {
                         item("local_header") {
                             Text(
-                                text = "本地结果",
+                                text = if (mode == SongSearchMode.LYRIC) "本地歌词结果（${localSongs.size}）" else "本地结果",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 4.dp, horizontal = 4.dp)
                             )
                         }
-                        items(filteredSongs, key = ::songItemStableKey) { song ->
-                            SongListItem(song = song, onClick = { onSongSelected(song) })
+                        items(localSongs, key = { songItemStableKey(it.song) }) { result ->
+                            SongListItem(
+                                song = result.song,
+                                onClick = { onSongSelected(result.song) },
+                                matchedLyricSnippet = result.matchedLyricSnippet,
+                                matchedLyricRanges = result.matchedLyricRanges,
+                                onDetails = if (needsLyrics) ({ openDetails(result) }) else null
+                            )
                         }
                     }
 
-                    if (searchQuery.isNotBlank()) {
-                        item("network_divider") {
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    if (query.isNotEmpty()) {
+                        // 首项的稳定 key 会保持滚动位置，加载时不能让底部分隔线成为首项。
+                        if (localSongs != null) {
+                            item("network_divider") {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            }
                         }
 
-                        if (!hasSearchedNetwork && !isSearchingNetwork) {
+                        if (localSongs == null) {
+                            item("local_lyric_loading") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (needsLyrics) "正在搜索本地歌词..." else "正在搜索本地歌曲...",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else if (selectedProvider == null) {
                             item("network_search_action") {
-                                val visibleProviders = selectedProvider?.let(::listOf) ?: OnlineSearchProvider.entries
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    visibleProviders.forEach { provider ->
+                                    OnlineSearchProvider.entries.forEach { provider ->
                                         Surface(
-                                            onClick = { performNetworkSearch(provider) },
+                                            onClick = { selectProvider(provider) },
                                             color = MaterialTheme.colorScheme.primaryContainer,
                                             shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier.fillMaxWidth()
@@ -286,13 +382,18 @@ fun SongSelectionView(
                                     }
                                 }
                             }
-                        } else if (isSearchingNetwork) {
+                        } else if (online == null) {
                             item("network_loading") {
+                                val nextProvider = if (selectedProvider == OnlineSearchProvider.NETEASE) {
+                                    OnlineSearchProvider.QQ_MUSIC
+                                } else {
+                                    OnlineSearchProvider.NETEASE
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(16.dp),
-                                    horizontalArrangement = Arrangement.Center,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     CircularProgressIndicator(
@@ -301,19 +402,65 @@ fun SongSelectionView(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = selectedProvider?.loadingLabel.orEmpty(),
+                                        text = if (searchMode == SongSearchMode.LYRIC) {
+                                            "${selectedProvider.label}正在搜索歌词..."
+                                        } else {
+                                            selectedProvider.loadingLabel
+                                        },
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    Surface(
+                                        onClick = { selectProvider(nextProvider) },
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(16.dp)
+                                    ) {
+                                        Text(
+                                            text = "切换音源",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
                         } else {
+                            val networkSongs = online.songs
+                            val idMatchedKeys = online.idMatchedKeys
                             item("network_header") {
-                                Text(
-                                    text = "网络结果（${selectedProvider?.label.orEmpty()}）",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 4.dp, horizontal = 4.dp)
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (searchMode == SongSearchMode.LYRIC) {
+                                            "歌词结果（${selectedProvider.label}）"
+                                        } else {
+                                            "网络结果（${selectedProvider.label}）"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    val nextProvider = if (selectedProvider == OnlineSearchProvider.NETEASE) {
+                                        OnlineSearchProvider.QQ_MUSIC
+                                    } else {
+                                        OnlineSearchProvider.NETEASE
+                                    }
+                                    Surface(
+                                        onClick = { selectProvider(nextProvider) },
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(16.dp)
+                                    ) {
+                                        Text(
+                                            text = "切换到 ${nextProvider.label}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
                             }
 
                             if (networkSongs.isEmpty()) {
@@ -326,7 +473,8 @@ fun SongSelectionView(
                                     )
                                 }
                             } else {
-                                items(networkSongs, key = ::songItemStableKey) { song ->
+                                items(networkSongs, key = { songItemStableKey(it.song) }) { searchResult ->
+                                    val song = searchResult.song
                                     val isIdMatch = networkSongKey(song) in idMatchedKeys
 
                                     Column {
@@ -353,6 +501,13 @@ fun SongSelectionView(
                                         SongListItem(
                                             song = song,
                                             onClick = { onSongSelected(song) },
+                                            matchedLyricSnippet = if (searchMode == SongSearchMode.LYRIC) {
+                                                searchResult.matchedLyricSnippet
+                                            } else {
+                                                null
+                                            },
+                                            matchedLyricRanges = searchResult.matchedLyricRanges,
+                                            onDetails = if (needsLyrics) ({ openDetails(searchResult) }) else null,
                                             backgroundColor = if (isIdMatch) {
                                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
                                             } else {
@@ -362,10 +517,10 @@ fun SongSelectionView(
                                     }
                                 }
 
-                                if (idMatchedKeys.isEmpty()) {
+                                if (idMatchedKeys.isEmpty() && searchMode == SongSearchMode.SONG) {
                                     item("network_id_hint") {
                                         Text(
-                                            text = selectedProvider?.idHint.orEmpty(),
+                                            text = selectedProvider.idHint,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
@@ -385,7 +540,10 @@ fun SongSelectionView(
 fun SongListItem(
     song: LocalSong,
     onClick: () -> Unit,
-    backgroundColor: Color = Color.Transparent
+    backgroundColor: Color = Color.Transparent,
+    matchedLyricSnippet: String? = null,
+    matchedLyricRanges: List<IntRange> = emptyList(),
+    onDetails: (() -> Unit)? = null
 ) {
     Surface(
         onClick = onClick,
@@ -410,28 +568,47 @@ fun SongListItem(
                     .padding(start = 16.dp)
                     .weight(1f)
             ) {
-                Text(
-                    text = song.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = song.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
 
-                if (song.isText) {
+                        if (song.isText) {
+                            Text(
+                                text = "点击将其作为歌名记录",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else if (!song.isNone) {
+                            Text(
+                                text = song.artist,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (onDetails != null) {
+                        TextButton(onClick = onDetails) {
+                            Text("详情", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+
+                if (!matchedLyricSnippet.isNullOrBlank()) {
                     Text(
-                        text = "点击将其作为歌名记录",
+                        text = highlightedLyrics(matchedLyricSnippet, matchedLyricRanges),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else if (!song.isNone) {
-                    Text(
-                        text = song.artist,
-                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -440,39 +617,54 @@ fun SongListItem(
     }
 }
 
-private suspend fun searchNetease(query: String): NetworkSearchResult = coroutineScope {
-    val keywordSearch = async { NeteaseApi.searchSongs(query, ONLINE_RESULT_LIMIT) }
-    val exactSong = if (looksLikeNeteaseId(query)) async { NeteaseApi.getSongDetail(query) } else null
-    val exactPodcast = if (looksLikeNeteaseId(query)) async { NeteaseApi.getPodcastDetail(query) } else null
+private suspend fun searchNetease(query: String, mode: SongSearchMode): NetworkSearchResult = coroutineScope {
+    val keywordSearch = async { NeteaseApi.searchSongResults(query, ONLINE_RESULT_LIMIT, mode) }
+    val exactSong = if (mode == SongSearchMode.SONG && looksLikeNeteaseId(query)) {
+        async { NeteaseApi.getSongDetail(query) }
+    } else {
+        null
+    }
+    val exactPodcast = if (mode == SongSearchMode.SONG && looksLikeNeteaseId(query)) {
+        async { NeteaseApi.getPodcastDetail(query) }
+    } else {
+        null
+    }
 
     val exactMatches = buildList {
-        exactSong?.await()?.let(::add)
-        exactPodcast?.await()?.let(::add)
+        exactSong?.await()?.let { add(SongSearchResult(it)) }
+        exactPodcast?.await()?.let { add(SongSearchResult(it)) }
     }
-    val mergedSongs = dedupeNetworkSongs(exactMatches + keywordSearch.await())
+    val mergedSongs = dedupeNetworkResults(exactMatches + keywordSearch.await())
 
     NetworkSearchResult(
         songs = mergedSongs,
-        idMatchedKeys = exactMatches.map(::networkSongKey).toSet()
+        idMatchedKeys = exactMatches.map { networkSongKey(it.song) }.toSet()
     )
 }
 
-private suspend fun searchQqMusic(query: String): NetworkSearchResult = coroutineScope {
-    val keywordSearch = async { QqMusicApi.searchSongs(query, ONLINE_RESULT_LIMIT) }
-    val exactSong = if (looksLikeQqMusicId(query)) async { QqMusicApi.getSongDetail(query) } else null
+private suspend fun searchQqMusic(query: String, mode: SongSearchMode): NetworkSearchResult = coroutineScope {
+    val keywordSearch = async { QqMusicApi.searchSongResults(query, ONLINE_RESULT_LIMIT, mode) }
+    val exactSong = if (mode == SongSearchMode.SONG && looksLikeQqMusicId(query)) {
+        async { QqMusicApi.getSongDetail(query) }
+    } else {
+        null
+    }
 
-    val exactMatches = listOfNotNull(exactSong?.await())
-    val mergedSongs = dedupeNetworkSongs(exactMatches + keywordSearch.await())
+    // QQ 对部分普通英文关键词也会返回空的 track_info，不能标成 ID 命中。
+    val exactMatches = listOfNotNull(exactSong?.await()?.takeIf {
+        it.title.isNotBlank() && it.displayRemoteId.equals(query, ignoreCase = true)
+    }?.let(::SongSearchResult))
+    val mergedSongs = dedupeNetworkResults(exactMatches + keywordSearch.await())
 
     NetworkSearchResult(
         songs = mergedSongs,
-        idMatchedKeys = exactMatches.map(::networkSongKey).toSet()
+        idMatchedKeys = exactMatches.map { networkSongKey(it.song) }.toSet()
     )
 }
 
-private fun dedupeNetworkSongs(songs: List<LocalSong>): List<LocalSong> {
+private fun dedupeNetworkResults(songs: List<SongSearchResult>): List<SongSearchResult> {
     val seenKeys = mutableSetOf<String>()
-    return songs.filter { song -> seenKeys.add(networkSongKey(song)) }
+    return songs.filter { result -> seenKeys.add(networkSongKey(result.song)) }
 }
 
 private fun preciseMatchLabel(song: LocalSong): String {
